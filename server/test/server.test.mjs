@@ -113,7 +113,7 @@ test('API 3.0: crear sin pilotos, parte editable hasta publicar, etapa con aviso
   assert.ok(!JSON.stringify(st).includes('Ana Sintética') && !JSON.stringify(st).includes('Bea Inventada'), 'solo se guarda la estructura pública');
   assert.deepEqual(st.rally.etapas.map(e => e.n), [1, 2]);
   // parte: el organizador lo cambia hasta publicarlo
-  assert.equal((await post(`/rally/${c.code}/parte`, { token: 'x'.repeat(32), parte: [90, 90] })).status, 403);
+  assert.equal((await post(`/rally/${c.code}/parte`, { token: 'x'.repeat(32), parte: [90, 90] })).status, 200, '3.2: el código basta (el token ya no hace falta)');
   assert.equal((await post(`/rally/${c.code}/parte`, { token: c.token, parte: [70, 20] })).status, 200);
   assert.equal((await post(`/rally/${c.code}/parte`, { token: c.token, parte: [70, 20, 30] })).status, 400);
   assert.equal((await (await post(`/rally/${c.code}/parte`, { token: c.token, parte: [70, 20], publicado: true })).json()).publicado, true);
@@ -205,4 +205,76 @@ test('API 3.1: si nieva al comienzo el crono espera a «arrancar»; un 3.0.x sig
   const v2 = await (await post('/rally', { durationMs: 60e3, cfg: { tramos: 3 }, events: [ev('a', 30000)] })).json();
   assert.equal((await post(`/rally/${v2.code}/arrancar`, { token: v2.token })).status, 400);
   await post(`/rally/${v2.code}/finish`, { token: v2.token });
+});
+
+test('API 3.2: cualquier dispositivo con el código controla el rally; acciones concurrentes sin duplicar ni descuadrar', async () => {
+  got = [];
+  const c = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], seed: 1234, publicado: false, sub: sub(ua1, 51) })).json();
+  const U = a => `/rally/${c.code}/${a}`; // sin token: solo el código
+  let st = await (await fetch(`${API}/rally/${c.code}`)).json();
+  assert.equal(st.seed, 1234); assert.deepEqual(st.parte, [50, 10]);
+  assert.equal((await post(`/rally/${c.code}/join`, { sub: sub(ua2, 52), v: 3 })).status, 200);
+  // varios dispositivos cambian el parte a la vez hasta que uno lo publica; parte y semilla van juntos
+  const rs = await Promise.all([post(U('parte'), { parte: [20, 20], seed: 7 }), post(U('parte'), { parte: [30, 30], seed: 8 }), post(U('parte'), { parte: [40, 40], seed: 9 })]);
+  assert.deepEqual(rs.map(r => r.status), [200, 200, 200]);
+  st = await (await fetch(`${API}/rally/${c.code}`)).json();
+  assert.ok([[20, 7], [30, 8], [40, 9]].some(([p, sd]) => st.parte[0] === p && st.parte[1] === p && st.seed === sd), 'parte y semilla de la misma petición');
+  // empezar etapa sin parte publicado en el servidor: lo manda el dispositivo (3.2 envía parte+semilla con el plan)
+  const [p0] = st.parte, sd0 = st.seed;
+  assert.equal((await post(U('parte'), { parte: [p0, p0], seed: sd0, publicado: true })).status, 200);
+  assert.equal((await post(U('parte'), { parte: [11, 11], seed: 1 })).status, 409, 'publicado: no cambia para nadie');
+  assert.equal((await post(U('parte'), { parte: [p0, p0], seed: sd0 })).status, 200, 'repetir el mismo parte publicado: sin cambios');
+  // un dispositivo con otro parte (obsoleto) no puede empezar etapa: recoge el publicado
+  const stale = await post(U('etapa'), { n: 1, durationMs: 60e3, parte: [11, 11], seed: 1, events: [nev('s1e1', 0)] });
+  assert.equal(stale.status, 409); assert.equal((await stale.json()).error, 'parte');
+  // dos móviles pulsan «Comienzo etapa 1» a la vez (con duraciones distintas): una sola etapa, gana la primera, un solo aviso de comienzo
+  got = [];
+  const both = await Promise.all([
+    post(U('etapa'), { n: 1, durationMs: 60e3, waiting: true, parte: [p0, p0], seed: sd0, events: [nev('s1e1', 0, 1, 'baja'), nev('s1e2', 2000)] }),
+    post(U('etapa'), { n: 1, durationMs: 90e3, waiting: true, parte: [p0, p0], seed: sd0, events: [nev('s1e1', 0, 1, 'baja'), nev('s1e2', 3000)] })]);
+  assert.deepEqual(both.map(r => r.status), [200, 200]);
+  const [b1, b2] = await Promise.all(both.map(r => r.json()));
+  assert.equal(b1.run.startTs, b2.run.startTs); assert.equal(b1.run.durationMs, b2.run.durationMs); assert.equal(b1.run.n, 1);
+  st = await (await fetch(`${API}/rally/${c.code}`)).json();
+  assert.equal(st.run.waiting, true); assert.equal(st.done.length, 0);
+  await wait(1200);
+  assert.equal(got.filter(g => g.path === '/push/51').length, 1, 'el aviso del comienzo sale una sola vez');
+  // empezar otra etapa mientras la 1 sigue en marcha: no vale
+  const early = await post(U('etapa'), { n: 2, durationMs: 60e3, parte: [p0, p0], seed: sd0, events: [nev('s2e1', 0, 2)] });
+  assert.equal(early.status, 409); assert.equal((await early.json()).error, 'en_curso');
+  // pausa mientras espera: no procede; dos «Arrancar» a la vez: el crono arranca una sola vez
+  assert.equal((await post(U('pause'), {})).status, 409);
+  got = [];
+  const go = await Promise.all([post(U('arrancar'), {}), post(U('arrancar'), {}), post(U('arrancar'), {})]);
+  assert.deepEqual(go.map(r => r.status), [200, 200, 200]);
+  const g = await Promise.all(go.map(r => r.json()));
+  assert.ok(g.every(x => x.run.waiting === false && x.run.pausedTotal === g[0].run.pausedTotal), 'mismo reloj para todos');
+  await wait(2600);
+  assert.equal(got.filter(x => x.path === '/push/51').length, 1, 'la nevada de durante la etapa avisa una sola vez');
+  // pausa/reanudar desde dos móviles a la vez: idempotente
+  const ps = await Promise.all([post(U('pause'), {}), post(U('pause'), {})]);
+  const pj = await Promise.all(ps.map(r => r.json())); assert.equal(pj[0].run.pausedAt, pj[1].run.pausedAt); assert.ok(pj[0].run.pausedAt);
+  const rm = await Promise.all([post(U('resume'), {}), post(U('resume'), {})]);
+  const rj = await Promise.all(rm.map(r => r.json())); assert.equal(rj[0].run.pausedAt, null); assert.equal(rj[0].run.pausedTotal, rj[1].run.pausedTotal);
+  // finalizar a la vez desde dos móviles: una sola etapa en «done»
+  const fe = await Promise.all([post(U('fin-etapa'), { n: 1 }), post(U('fin-etapa'), { n: 1 })]);
+  assert.deepEqual(fe.map(r => r.status), [200, 200]);
+  st = await (await fetch(`${API}/rally/${c.code}`)).json();
+  assert.equal(st.run, null); assert.deepEqual(st.done.map(d => d.n), [1]);
+  // repetir «Comienzo etapa 1» tras terminarla no la reabre; la 2 sí se puede empezar
+  assert.equal((await (await post(U('etapa'), { n: 1, durationMs: 60e3, parte: [p0, p0], seed: sd0, events: [] })).json()).run, null);
+  const e2 = await (await post(U('etapa'), { n: 2, durationMs: 60e3, parte: [p0, p0], seed: sd0, events: [nev('s2e1', 5000, 2)] })).json();
+  assert.equal(e2.run.n, 2); assert.equal(e2.run.waiting, false);
+  // el token del creador, si llega, se acepta igual (compatibilidad 3.0–3.1); «finish» (borrar del servidor) solo con token
+  assert.equal((await post(U('pause'), { token: c.token })).status, 200);
+  assert.equal((await post(U('finish'), {})).status, 403);
+  assert.equal((await post(U('finish'), { token: 'x'.repeat(32) })).status, 403);
+  assert.equal((await fetch(`${API}/rally/${c.code}`)).status, 200);
+  assert.equal((await post(U('finish'), { token: c.token })).status, 200);
+  assert.equal((await fetch(`${API}/rally/${c.code}`)).status, 404);
+  // compat: un creador 3.0/3.1 sin semilla ni parte en la etapa sigue funcionando; la semilla queda en null
+  const old = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], publicado: true })).json();
+  const os = await (await post(`/rally/${old.code}/etapa`, { token: old.token, n: 1, durationMs: 60e3, events: [nev('s1e1', 20e3)] })).json();
+  assert.equal(os.run.n, 1); assert.equal(os.seed, null);
+  await post(`/rally/${old.code}/finish`, { token: old.token });
 });

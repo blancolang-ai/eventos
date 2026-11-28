@@ -2,7 +2,7 @@
 PWA (HTML/CSS/JS sin frameworks) que lee el Excel del rally (el mismo de WRS-Live), saca un **parte meteorológico** por etapa y, al pulsar «Comienzo etapa X», anuncia las **nevadas** (harina) de esa etapa con su intensidad: **baja, media o alta**.
 En vivo: https://blancolang-ai.github.io/eventos/ · Versión anterior (2.0.0, congelada): https://blancolang-ai.github.io/eventos/v2/
 
-Versión: 3.1.2 (versionado semántico; hasta la v13 se usaba un número entero).
+Versión: 3.2.0 (versionado semántico; hasta la v13 se usaba un número entero).
 
 ## Cómo funciona
 - **Cargar Excel** (.xlsx). Se lee en el navegador, sin librerías: un lector zip propio (`xlsx.js`) con `DecompressionStream('deflate-raw')` y, si no existe, un inflate propio. Se usa la pestaña anterior a «Plantilla», igual que WRS-Live. Se muestra «Pestaña: X · Rally: Y» y se puede elegir otra. **Solo se guardan el nombre del rally, las etapas, las secciones y los tramos.** Nunca se leen ni guardan los pilotos, los dorsales ni los tiempos. La estructura queda fija al cargar.
@@ -21,7 +21,8 @@ Versión: 3.1.2 (versionado semántico; hasta la v13 se usaba un número entero)
     Se reparten de forma uniforme a lo largo de toda la etapa, también en los primeros minutos y al final (solo se evita exactamente t=0, que es el sorteo del comienzo). Entre dos nevadas de durante la etapa hay una separación mínima `MIN_SEP` (≈ 3 min en una etapa de 2 h); no se apartan de la nevada del comienzo, así que quien abre los tramos no está a salvo aunque ya nieve al empezar.
   - Cada nevada de durante la etapa tiene su propia intensidad, también 1/3 cada una, independiente del número de nevadas. Por eso una etapa que empieza seca puede acabar con una nevada alta.
 - **Comienzo etapa X**: el botón es manual. Pide la duración (2 h por defecto, editable). Si nieva al comienzo, se muestra en grande «NIEVA · intensidad X» y el crono se queda en 0:00 hasta pulsar «Nieve completada · Arrancar etapa»; las nevadas de durante la etapa se cuentan desde ese momento (también en los demás móviles y en los avisos). Si no nieva al comienzo, el crono arranca solo. El reloj va por marcas de tiempo: la pausa lo congela, y al volver a la app se ponen al día los avisos pendientes. Al comenzar la etapa suena un timbre corto de dos notas (tanto si nieva como si no); la alarma fuerte queda solo para las nevadas de durante la etapa. Solo se anuncia cuando empieza a nevar. Al terminar una etapa se pasa a la siguiente.
-- **Pantalla de etapa**: arriba, siempre visible, están el crono, el nombre de la etapa y una tarjeta grande con la última nevada (color según la intensidad, p. ej. «Nevada alta · hace 3 min»), y debajo un listado corto de las de esa etapa. Pausa y Finalizar etapa están siempre visibles junto al crono (solo el organizador). El parte y los tramos van plegados. Al caer una nevada, la vista vuelve arriba.
+- **Varios dispositivos (3.2)**: con el código, cualquiera puede empezar etapa, arrancar, pausar, finalizar y publicar o repetir el parte (si no está publicado); el estado se sincroniza por consulta periódica y por push, y al unirse se descarga el rally entero y se guarda en el dispositivo.
+- **Pantalla de etapa**: arriba, siempre visible, están el crono, el nombre de la etapa y una tarjeta grande con la última nevada (color según la intensidad, p. ej. «Nevada alta · hace 3 min»), y debajo un listado corto de las de esa etapa. Pausa y Finalizar etapa están siempre visibles junto al crono (en cualquier dispositivo del rally). El parte y los tramos van plegados. Al caer una nevada, la vista vuelve arriba.
 - Estado en localStorage (`eventos.rally.v3`, validado al cargar). La 2.0 usa `eventos.race.v1`, así que las dos versiones no se pisan.
 
 ## Varios móviles y avisos push
@@ -33,13 +34,14 @@ El servidor está en `server/`: un Cloudflare Worker con un Durable Object por r
 |---|---|
 | `GET /vapid` | Clave pública VAPID |
 | `POST /rally` | Crear rally. 3.0: `{v:3, rally, parte, publicado, sub?, etapa?}`; 2.0: `{durationMs, cfg, events}` |
-| `GET /rally/:código` | En 3.0 devuelve el parte, la etapa en marcha y las etapas hechas |
+| `GET /rally/:código` | En 3.x devuelve la estructura, el parte, la semilla, la etapa en marcha y las etapas hechas (es lo que descarga un dispositivo al unirse) |
 | `POST /rally/:código/{join,leave}` | Unirse a un rally o dejarlo |
-| `POST /rally/:código/{pause,resume,finish}` | Pausar, reanudar o finalizar (solo el creador) |
-| `POST /rally/:código/{parte,etapa,arrancar,fin-etapa}` | Solo 3.x y solo el creador, con su token. `arrancar` (3.1) pone en marcha el crono después de la nieve del comienzo |
+| `POST /rally/:código/{pause,resume}` | Pausar o reanudar. 2.0: solo el creador (token). 3.2: cualquier dispositivo con el código |
+| `POST /rally/:código/finish` | Borrar el rally del servidor: solo con el token del creador (lo usaban 3.0–3.1; 3.2 ya no lo llama) |
+| `POST /rally/:código/{parte,etapa,arrancar,fin-etapa}` | Solo 3.x. **3.2: el código es la credencial** (el token es opcional y se acepta por compatibilidad). Las acciones se serializan en el Durable Object y son idempotentes: dos dispositivos a la vez no duplican la etapa ni el crono (vale la primera). `etapa` solo se acepta si la actual terminó y si el parte coincide con el publicado; `parte` lleva también la `seed` para que todos calculen el mismo plan. `arrancar` (3.1) pone en marcha el crono después de la nieve del comienzo |
 
 - El servidor guarda únicamente la estructura pública (`nombre`, `etapas`, `secciones`, `tramos {id, nombre, ps}`).
-- Un rally 3.0 se borra al finalizar o 7 días después de la última actividad. Uno 2.0 se borra a las 24 h, como antes.
+- Un rally 3.x se borra 7 días después de la última actividad (o con `finish` + token de 3.0–3.1). En 3.2, «Nuevo rally» solo quita el rally de ese dispositivo. Uno 2.0 se borra a las 24 h, como antes.
 - Como máximo, 10 dispositivos con avisos por rally.
 - Un móvil 2.0 no puede unirse a un código 3.0: recibe «No existe». Un móvil 3.0 con un código 2.0 recibe el aviso de abrir la versión 2.0.
 
@@ -48,7 +50,7 @@ Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignor
 ## Copia de la 2.0.0 en `v2/`
 `v2/` es una copia estática del tag `v2.0.0`.
 - Tiene su propio service worker (ámbito `/eventos/v2/`, caché `eventos2-v2.0.0`) y su propio nombre de app («Eventos 2»).
-- El service worker de la raíz (`eventos-v3.1.2`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
+- El service worker de la raíz (`eventos-v3.2.0`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
 
 ## Desarrollo
 - Pruebas: `npm i && npx playwright install chromium webkit && npx playwright test`.

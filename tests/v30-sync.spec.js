@@ -11,7 +11,7 @@ async function host(page, seed = SEEDS.inicio2) {
   return (await page.locator('#codeVal').textContent()).replace('-', '');
 }
 async function guest(browser, ti, code) {
-  const ctx = await browser.newContext(ti.project.use); const g = await ctx.newPage(); await prep(g, { api: API, poll: 1000 });
+  const ctx = await browser.newContext(ti.project.use); const g = await ctx.newPage(); g.on('dialog', d => d.accept()); await prep(g, { api: API, poll: 1000 });
   await g.goto('/'); await g.click('#joinBtn');
   await expect(g.locator('#join .sethead button[aria-label="Cerrar"]')).toBeVisible();
   await g.fill('#joinCode', code.toLowerCase()); await expect(g.locator('#joinCode')).toHaveValue(code.slice(0, 3) + '-' + code.slice(3));
@@ -26,62 +26,148 @@ test('crear: código; al servidor solo va la estructura pública y el parte (sin
   expect(st.v).toBe(3); expect(st.parte).toEqual(R.parte); expect(st.publicado).toBe(false); expect(st.run).toBeNull();
   expect(st.rally.nombre).toBe('Rally Sintético'); expect(st.rally.etapas.map(e => e.corto)).toEqual(['Domingo', 'Lunes', 'Martes']);
   const raw = JSON.stringify(st);
-  for (const s of ['Ana Sintética', 'Bea Inventada', 'Ciro Ficticio', 'Coche X', 'dorsal', 'token', 'seed']) expect(raw).not.toContain(s);
+  for (const s of ['Ana Sintética', 'Bea Inventada', 'Ciro Ficticio', 'Coche X', 'dorsal', 'token']) expect(raw).not.toContain(s);
+  expect(st.seed).toBe(R.seed); // 3.2: la semilla viaja con el parte para que todos calculen el mismo plan
   expect(await page.evaluate(() => localStorage.getItem('eventos.rally.v3'))).toContain('"token"');
-  expect((await request.post(`${API}/rally/${code}/parte`, { data: { token: 'nope', parte: [10, 10, 10] } })).status()).toBe(403);
-  page.on('dialog', d => d.accept()); await page.click('#newBtn');
-  await expect.poll(async () => (await request.get(`${API}/rally/${code}`)).status()).toBe(404); // «Nuevo rally» lo borra del servidor
+  // 3.2: el código basta para controlar el rally (el token es opcional)
+  expect((await request.post(`${API}/rally/${code}/parte`, { data: { parte: [10, 10, 10] } })).status()).toBe(200);
+  page.on('dialog', d => d.accept()); const token = await page.evaluate(() => window.Eventos.state.sync.token); await page.click('#newBtn');
+  await expect(page.locator('#setup')).toBeVisible();
+  expect((await request.get(`${API}/rally/${code}`)).status()).toBe(200); // «Nuevo rally» solo afecta a este dispositivo
+  await request.post(`${API}/rally/${code}/finish`, { data: { token } });
 });
 
-test('varios móviles: mismo parte (también al cambiarlo y publicarlo), misma etapa y nevadas, pausa y fin sincronizados', async ({ page, browser, request }, ti) => {
-  const code = await host(page);
+test('varios móviles: los dos tienen el control completo (parte, etapa, arrancar, pausa, fin) y se sincronizan; Nuevo rally es local', async ({ page, browser, request }, ti) => {
+  const code = await host(page); page.on('dialog', d => d.accept());
   const { ctx, g } = await guest(browser, ti, code);
-  await expect(g.locator('#codeGuest')).toBeVisible();
-  for (const s of ['#rerollBtn', '#publishBtn', '#nextBtn']) await expect(g.locator(s)).toBeHidden();
-  await expect(g.locator('#newBtn')).toHaveText('Salir del rally');
+  await expect(g.locator('#codeBox')).toBeVisible();
+  for (const s of ['#rerollBtn', '#publishBtn', '#shareBtn']) await expect(g.locator(s)).toBeVisible();
+  await expect(g.locator('#nextBtn')).toBeDisabled(); await expect(g.locator('#startNeedPub')).toBeVisible();
+  await expect(g.locator('#newBtn')).toHaveText('Nuevo rally');
   const parte = async p => (await p.locator('#parte li b').allTextContents()).join('|');
   expect(await parte(g)).toBe(await parte(page));
-  // el organizador pide otro parte → el invitado lo ve
-  const p0 = await parte(page); let p1 = p0;
-  for (let i = 0; i < 8 && p1 === p0; i++) { await page.click('#rerollBtn'); p1 = await parte(page); }
+  // el invitado cambia el parte → el organizador lo ve; luego al revés
+  const p0 = await parte(g); let p1 = p0;
+  for (let i = 0; i < 8 && p1 === p0; i++) { await g.click('#rerollBtn'); p1 = await parte(g); }
   expect(p1).not.toBe(p0);
-  await expect.poll(() => parte(g), { timeout: 8000 }).toBe(p1);
-  page.once('dialog', d => d.accept()); await page.click('#publishBtn');
-  await expect(g.locator('#parteTag')).toHaveText('Publicado', { timeout: 8000 });
-  // comienzo de etapa: el invitado ve el mismo resultado (si nieva al comienzo, el crono espera a «Arrancar»)
-  await startStage(page, { h: 0, m: 2, go: false });
-  const R0 = await page.evaluate(() => window.Eventos.state), plan = R0.run.plan;
+  await expect.poll(() => parte(page), { timeout: 8000 }).toBe(p1);
+  let p2 = p1; for (let i = 0; i < 8 && p2 === p1; i++) { await page.click('#rerollBtn'); p2 = await parte(page); }
+  await expect.poll(() => parte(g), { timeout: 8000 }).toBe(p2);
+  expect(await g.evaluate(() => window.Eventos.state.seed)).toBe(await page.evaluate(() => window.Eventos.state.seed)); // misma semilla = mismo plan
+  // el invitado lo publica → publicado para todos (queda fijo)
+  await g.click('#publishBtn');
+  await expect(page.locator('#parteTag')).toHaveText('Publicado', { timeout: 8000 });
+  for (const p of [page, g]) { await expect(p.locator('#rerollBtn')).toBeHidden(); await expect(p.locator('#publishBtn')).toBeHidden(); await expect(p.locator('#nextBtn')).toBeEnabled({ timeout: 8000 }); }
+  // el INVITADO empieza la etapa: el organizador ve el mismo resultado (si nieva al comienzo, el crono espera a «Arrancar»)
+  await startStage(g, { h: 0, m: 2, go: false });
+  const R0 = await g.evaluate(() => window.Eventos.state), plan = R0.run.plan;
+  await expect.poll(() => page.evaluate(() => !!window.Eventos.state.run), { timeout: 8000 }).toBe(true);
+  for (const s of ['#pauseBtn', '#endStageBtn']) await expect(page.locator(s)).toBeVisible();
   if (R0.run.waiting) {
-    await expect(g.locator('#current .ctext')).toContainText('NIEVA · intensidad', { timeout: 8000 });
-    await expect(g.locator('#elapsed')).toHaveText('00:00:00');
-    await expect(g.locator('#goBtn')).toBeHidden();
-    await page.click('#goBtn');
+    await expect(page.locator('#current .ctext')).toContainText('NIEVA · intensidad', { timeout: 8000 });
+    await expect(page.locator('#elapsed')).toHaveText('00:00:00');
+    await expect(page.locator('#goBtn')).toBeVisible(); await expect(g.locator('#goBtn')).toBeVisible();
+    await page.click('#goBtn'); // arranca el ORGANIZADOR, aunque empezara el invitado
+    await expect.poll(async () => g.evaluate(() => !!(window.Eventos.state.run && !window.Eventos.state.run.waiting)), { timeout: 8000 }).toBe(true);
   }
-  // El parte se puede haber relanzado: a veces no nieva al comienzo y el crono arranca solo.
-  // En ese caso también hay que esperar a que el invitado reciba la etapa (el sondeo es 1 s).
-  await expect.poll(async () => g.evaluate(() => !!(window.Eventos.state.run && !window.Eventos.state.run.waiting)), { timeout: 8000 }).toBe(true);
+  await expect.poll(async () => page.evaluate(() => !!(window.Eventos.state.run && !window.Eventos.state.run.waiting)), { timeout: 8000 }).toBe(true);
   const st = await (await request.get(`${API}/rally/${code}`)).json();
   expect(st.run.events.map(e => [e.id, e.at, e.text])).toEqual(plan.map(e => [e.id, e.at, e.text]));
   await expect.poll(async () => Math.abs(await secs(g) - await secs(page)), { timeout: 8000 }).toBeLessThanOrEqual(2);
-  await expect(g.locator('#current .ctext')).toHaveText(await page.locator('#current .ctext').textContent(), { timeout: 8000 });
-  // pausa del organizador → el invitado la ve
-  await openMore(page);
-  await page.click('#pauseBtn');
-  await expect(g.locator('#pausedTag')).toBeVisible({ timeout: 5000 });
-  const a = await secs(g); await g.waitForTimeout(2200); expect(await secs(g)).toBe(a);
+  expect(await page.evaluate(() => window.Eventos.state.run.plan.map(e => [e.id, e.at]))).toEqual(plan.map(e => [e.id, e.at]));
+  // pausa del invitado → el organizador la ve; reanuda el organizador
+  await g.click('#pauseBtn');
+  await expect(page.locator('#pausedTag')).toBeVisible({ timeout: 5000 });
+  const a = await secs(page); await page.waitForTimeout(2200); expect(await secs(page)).toBe(a);
   await page.click('#pauseBtn');
   await expect(g.locator('#pausedTag')).toBeHidden({ timeout: 5000 });
-  // finalizar etapa → el invitado lo ve
-  page.once('dialog', d => d.accept()); await page.click('#endStageBtn');
+  // finalizar etapa desde el organizador → el invitado lo ve
+  await page.click('#endStageBtn');
   await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 5000 });
-  // nuevo rally → el invitado se entera
-  page.once('dialog', d => d.accept()); await page.click('#newBtn');
-  await expect(g.locator('#syncNote')).toHaveText('El organizador ha borrado el rally.', { timeout: 5000 });
+  await expect(g.locator('#nextBtn')).toBeVisible();
+  // «Nuevo rally» del invitado solo lo quita de ese dispositivo; el organizador sigue y el rally sigue en el servidor
   await g.click('#newBtn'); await expect(g.locator('#setup')).toBeVisible();
+  expect((await request.get(`${API}/rally/${code}`)).status()).toBe(200);
+  await expect(page.locator('#race')).toBeVisible();
+  await page.waitForTimeout(1500); await expect(page.locator('#race')).toBeVisible(); await expect(page.locator('#syncNote')).toBeHidden();
   await ctx.close();
+  const token = await page.evaluate(() => window.Eventos.state.sync.token);
+  await page.click('#newBtn'); await expect(page.locator('#setup')).toBeVisible();
+  await request.post(`${API}/rally/${code}/finish`, { data: { token } });
 });
 
-test('nieve al comienzo: el invitado ve el crono parado y arranca a la vez que el organizador', async ({ page, browser }, ti) => {
+test('unirse trae el rally completo (estructura, parte, semilla, etapa en curso) y lo guarda en el dispositivo', async ({ page, browser, request }, ti) => {
+  const code = await host(page, SEEDS.seco);
+  await startStage(page, { h: 0, m: 30 });
+  await expect.poll(async () => (await (await request.get(`${API}/rally/${code}`)).json()).run?.n, { timeout: 10000 }).toBe(1);
+  const H = await page.evaluate(() => window.Eventos.state);
+  const { ctx, g } = await guest(browser, ti, code);
+  const G = await g.evaluate(() => window.Eventos.state);
+  expect(G.rally.nombre).toBe('Rally Sintético');
+  expect(G.rally.etapas.map(e => [e.corto, e.largo, e.secciones.map(s => s.tramos.map(t => t.id))])).toEqual(H.rally.etapas.map(e => [e.corto, e.largo, e.secciones.map(s => s.tramos.map(t => t.id))]));
+  expect(G.parte).toEqual(H.parte); expect(G.seed).toBe(H.seed); expect(G.publicado).toBe(true);
+  expect(G.run.n).toBe(1); expect(G.run.plan.map(e => [e.id, e.at])).toEqual(H.run.plan.map(e => [e.id, e.at]));
+  await expect(g.locator('#rallyName')).toHaveText('Rally Sintético');
+  await expect(g.locator('#etapas > li')).toHaveCount(3);
+  // persistido: al recargar sigue ahí con todo, sin volver a unirse
+  const stored = await g.evaluate(() => JSON.parse(localStorage.getItem('eventos.rally.v3')));
+  expect(stored.rally.etapas.length).toBe(3); expect(stored.sync.code).toBe(code); expect(stored.seed).toBe(H.seed);
+  await g.reload(); await expect(g.locator('#race')).toBeVisible(); await expect(g.locator('#rallyName')).toHaveText('Rally Sintético');
+  expect((await g.evaluate(() => window.Eventos.state)).run.n).toBe(1);
+  for (const s of ['#pauseBtn', '#endStageBtn']) await expect(g.locator(s)).toBeVisible();
+  await ctx.close();
+  const token = H.sync.token; await request.post(`${API}/rally/${code}/finish`, { data: { token } });
+});
+
+test('dos móviles pulsan a la vez «Comienzo etapa» y «Arrancar»: una sola etapa, mismo reloj, mismo plan, sin descuadre', async ({ page, browser, request }, ti) => {
+  const code = await host(page, SEEDS.inicio2); page.on('dialog', d => d.accept());
+  const { ctx, g } = await guest(browser, ti, code);
+  await page.click('#publishBtn'); await expect(g.locator('#parteTag')).toHaveText('Publicado', { timeout: 8000 });
+  for (const [p, m] of [[page, 3], [g, 5]]) { await expect(p.locator('#nextBtn')).toBeEnabled({ timeout: 8000 }); await p.click('#nextBtn'); await p.fill('#hours', '0'); await p.fill('#minutes', String(m)); }
+  await Promise.all([page.click('#startGo'), g.click('#startGo')]); // los dos a la vez, con duraciones distintas
+  await expect(page.locator('#stage')).toBeVisible(); await expect(g.locator('#stage')).toBeVisible();
+  const dur = p => p.evaluate(() => [window.Eventos.state.run.n, window.Eventos.state.run.durationMs, window.Eventos.state.run.startTs]);
+  await expect.poll(async () => { const [a, b] = [await dur(page), await dur(g)]; return a[0] === b[0] && a[1] === b[1] && Math.abs(a[2] - b[2]) < 1500; }, { timeout: 10000 }).toBe(true); // (el reloj de cada móvil se calcula con su propio desfase: unos ms)
+  let st = await (await request.get(`${API}/rally/${code}`)).json();
+  expect(st.run.n).toBe(1); expect(st.done).toHaveLength(0); expect([180000, 300000]).toContain(st.run.durationMs); expect(st.run.waiting).toBe(true);
+  expect((await dur(page))[1]).toBe(st.run.durationMs);
+  for (const p of [page, g]) expect(await p.evaluate(() => window.Eventos.state.run.plan.map(e => e.at))).toEqual(st.run.events.map(e => e.at));
+  await Promise.all([page.click('#goBtn'), g.click('#goBtn')]);
+  await expect.poll(async () => (await (await request.get(`${API}/rally/${code}`)).json()).run.waiting, { timeout: 8000 }).toBe(false);
+  await expect.poll(async () => Math.abs(await secs(g) - await secs(page)), { timeout: 10000 }).toBeLessThanOrEqual(2);
+  st = await (await request.get(`${API}/rally/${code}`)).json();
+  expect(st.run.pausedAt).toBeNull();
+  const tot = st.run.pausedTotal; await page.waitForTimeout(2500);
+  expect((await (await request.get(`${API}/rally/${code}`)).json()).run.pausedTotal).toBe(tot);
+  await ctx.close();
+  const token = await page.evaluate(() => window.Eventos.state.sync.token); await request.post(`${API}/rally/${code}/finish`, { data: { token } });
+});
+
+test('sonidos en el dispositivo unido: timbre al comienzo (nieve o no) y alarma solo en las nevadas de durante la etapa', async ({ page, browser, request }, ti) => {
+  const code = await host(page, SEEDS.inicio2);
+  const { ctx, g } = await guest(browser, ti, code);
+  await g.evaluate(() => window.Eventos.clearSounds());
+  await startStage(page, { h: 0, m: 2, go: false });
+  await expect.poll(() => g.evaluate(() => !!window.Eventos.state.run), { timeout: 8000 }).toBe(true);
+  expect(await g.evaluate(() => window.Eventos.sounds)).toEqual(['chime']); // empieza otro móvil, con nieve al comienzo: timbre, no alarma
+  await g.click('#goBtn'); // arranca el invitado
+  await expect.poll(() => g.evaluate(() => window.Eventos.sounds), { timeout: 40000 }).toEqual(['chime', 'alarm']); // primera de durante la etapa
+  await ctx.close();
+  const token = await page.evaluate(() => window.Eventos.state.sync.token); await request.post(`${API}/rally/${code}/finish`, { data: { token } });
+});
+
+test('sonidos en el dispositivo unido sin nieve al comienzo: solo el timbre', async ({ page, browser, request }, ti) => {
+  const code = await host(page, SEEDS.seco);
+  const { ctx, g } = await guest(browser, ti, code);
+  await g.evaluate(() => window.Eventos.clearSounds());
+  await startStage(page, { h: 0, m: 2 });
+  await expect.poll(() => g.evaluate(() => !!window.Eventos.state.run), { timeout: 8000 }).toBe(true);
+  expect(await g.evaluate(() => window.Eventos.sounds)).toEqual(['chime']);
+  await ctx.close();
+  const token = await page.evaluate(() => window.Eventos.state.sync.token); await request.post(`${API}/rally/${code}/finish`, { data: { token } });
+});
+
+test('nieve al comienzo: el dispositivo unido ve el crono parado, tiene «Arrancar» y arranca a la vez que el organizador', async ({ page, browser }, ti) => {
   const code = await host(page, SEEDS.inicio2);
   const { ctx, g } = await guest(browser, ti, code);
   await startStage(page, { h: 0, m: 3, go: false });
@@ -89,12 +175,12 @@ test('nieve al comienzo: el invitado ve el crono parado y arranca a la vez que e
   await expect(page.locator('#elapsed')).toHaveText('00:00:00');
   await expect(g.locator('#current .ctext')).toContainText('NIEVA · intensidad', { timeout: 8000 });
   await expect(g.locator('#elapsed')).toHaveText('00:00:00');
-  await expect(g.locator('#goBtn')).toBeHidden();
+  await expect(g.locator('#goBtn')).toBeVisible();
   await g.waitForTimeout(1500);
   await expect(g.locator('#elapsed')).toHaveText('00:00:00');
-  await page.click('#goBtn');
-  await expect.poll(async () => g.evaluate(() => window.Eventos.state.run && !window.Eventos.state.run.waiting), { timeout: 8000 }).toBeTruthy();
-  expect(Math.abs(await secs(g) - await secs(page))).toBeLessThanOrEqual(2);
+  await g.click('#goBtn'); // arranca el dispositivo unido
+  await expect.poll(async () => page.evaluate(() => window.Eventos.state.run && !window.Eventos.state.run.waiting), { timeout: 8000 }).toBeTruthy();
+  await expect.poll(async () => Math.abs(await secs(g) - await secs(page)), { timeout: 8000 }).toBeLessThanOrEqual(2);
   await ctx.close();
 });
 

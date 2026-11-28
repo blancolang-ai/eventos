@@ -1,5 +1,6 @@
 'use strict';
-// Eventos 3.1: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.2: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
 const DEF_MS = 2 * 60 * MIN;    // duración por defecto de una etapa: 2 h
@@ -49,8 +50,7 @@ function elapsedOf(run, now = Date.now()) { return !run || run.waiting ? 0 : now
 const raceElapsed = (now = Date.now()) => elapsedOf(R && R.run, now);
 const isDone = n => !!R && (R.done.some(d => d.n === n) || (R.run && R.run.n === n && R.run.finished));
 const nextEtapa = () => { if (!R) return null; for (let n = 1; n <= R.rally.etapas.length; n++) if (!isDone(n) && !(R.run && R.run.n === n)) return n; return null; };
-const isHost = () => !!R && (!R.sync || R.sync.role === 'host');
-const isGuest = () => !!(R && R.sync && R.sync.role === 'guest');
+const isHost = () => !!R; // 3.2: quien tiene el rally (lo cargó o se unió con el código) puede hacerlo todo; «role» solo indica cómo llegó
 
 // Nuevo rally a partir de la estructura del Excel (solo datos públicos).
 function newRally(est, seed = M.nuevaSemilla()) {
@@ -62,11 +62,11 @@ function newRally(est, seed = M.nuevaSemilla()) {
 function reroll() {
   if (!isHost() || R.publicado) return;
   R.seed = M.nuevaSemilla(); R.parte = M.parte(R.seed, R.rally.etapas.length); save();
-  queue('parte', { parte: R.parte, publicado: false });
+  queue('parte', { parte: R.parte, seed: R.seed, publicado: false });
 }
 function publish() {
   if (!isHost() || R.publicado) return;
-  R.publicado = true; save(); queue('parte', { parte: R.parte, publicado: true });
+  R.publicado = true; save(); queue('parte', { parte: R.parte, seed: R.seed, publicado: true });
 }
 // Plan de la etapa n: determinista (semilla del rally + nº de etapa). La duración solo escala los momentos.
 function stagePlan(n, durationMs) {
@@ -86,7 +86,7 @@ function startStage(n, durationMs, now = Date.now()) {
   R.run = { n, startTs: now, durationMs, pausedTotal: 0, pausedAt: null, plan, events: [], finished: false, inicio, waiting: !!inicio };
   save();
   const more = document.getElementById('moreBox'); if (more) more.open = false;
-  queue('etapa', { n, durationMs, events: plan, waiting: !!inicio });
+  queue('etapa', { n, durationMs, events: plan, waiting: !!inicio, parte: R.parte, seed: R.seed });
   skipStartSound = true;
   signalStart(); // timbre de comienzo, nieve o no
   return true;
@@ -238,7 +238,7 @@ async function hostCreate() {
   hostCreate.busy = true;
   try {
     const sub = await getSub(), run = R.run;
-    const body = { v: 3, rally: rallyPub(), parte: R.parte, publicado: R.publicado, sub };
+    const body = { v: 3, rally: rallyPub(), parte: R.parte, seed: R.seed, publicado: R.publicado, sub };
     if (run && !run.finished) body.etapa = { n: run.n, durationMs: run.durationMs, events: run.plan, waiting: !!run.waiting, ...(!run.waiting ? { elapsedMs: raceElapsed() } : {}) };
     const { status, j } = await api('/rally', body);
     if (!R || !R.sync || R.sync.role !== 'host' || R.sync.code) return;
@@ -251,57 +251,63 @@ async function hostCreate() {
     } else { R.sync.status = 'local'; save(); }
   } finally { hostCreate.busy = false; render(); }
 }
-// Cambios del creador: se aplican al momento y se envían en orden (con reintento si no hay conexión).
+// Cambios de este dispositivo: se aplican al momento y se envían en orden (con reintento si no hay conexión). El código es la credencial.
 function queue(act, data = {}) {
-  if (!R || !R.sync || R.sync.role !== 'host') return;
-  if (!R.sync.code) return hostCreate(); // aún sin código: el estado actual se envía al crearlo
-  R.sync.pending = (R.sync.pending || []).concat({ act, data, at: Date.now() + (R.sync.off || 0) }); save(); flush();
+  const sy = R && R.sync; if (!sy) return;
+  if (!sy.code) { if (sy.role === 'host') hostCreate(); return; } // aún sin código: el estado actual se envía al crearlo
+  sy.rev = (sy.rev || 0) + 1;
+  sy.pending = (sy.pending || []).concat({ act, data, at: Date.now() + (sy.off || 0) }); save(); flush();
 }
 async function flush() {
   const sy = R && R.sync; if (!sy || !sy.code || flush.busy || !(sy.pending || []).length) return;
   flush.busy = true;
   try {
     while (R && R.sync === sy && sy.pending.length) {
-      const op = sy.pending[0], { status, j } = await api(`/rally/${sy.code}/${op.act}`, { ...(op.data || {}), token: sy.token, at: op.at });
-      if (status === 200 || status === 400 || status === 409) { sy.pending.shift(); sy.status = 'ok'; if (Number.isFinite(j.off)) sy.off = j.off; }
-      else if (status === 404 || status === 403) { sy.pending = []; sy.status = 'local'; } // caducado en el servidor: seguir solo en local
+      const op = sy.pending[0], { status, j } = await api(`/rally/${sy.code}/${op.act}`, { ...(op.data || {}), ...(sy.token ? { token: sy.token } : {}), at: op.at });
+      if (status === 200 || status === 400 || status === 409) {
+        sy.pending.shift(); sy.status = 'ok'; if (Number.isFinite(j.off)) sy.off = j.off;
+        if (j.v === 3 && !sy.pending.length) adoptState(j, false); // lo que decida el servidor (p. ej. otro móvil se adelantó) manda
+      } else if (status === 404 || status === 403) { sy.pending = []; sy.status = sy.role === 'host' ? 'local' : 'gone'; } // caducado en el servidor
       else { sy.status = 'offline'; break; }
       save();
     }
-  } finally { flush.busy = false; render(); }
+  } finally { flush.busy = false; if (R && R.sync === sy) tick(); }
 }
+// «Nuevo rally» solo afecta a este dispositivo: se da de baja de los avisos y el rally sigue en el servidor para los demás.
 function finishRemote(sy) {
-  if (!sy || !API) return;
-  if (sy.role === 'guest') { getSub().then(sub => sub && api(`/rally/${sy.code}/leave`, { sub })); return; }
-  if (!sy.code) return;
-  localStorage.setItem(FIN_STORE, JSON.stringify({ code: sy.code, token: sy.token }));
-  retryFinish();
+  if (!sy || !API || !sy.code) return;
+  getSub().then(sub => sub && api(`/rally/${sy.code}/leave`, { sub }));
 }
-async function retryFinish() {
+async function retryFinish() { // restos de 3.0–3.1 (borrar del servidor al empezar otro rally): se limpia
   let f; try { f = JSON.parse(localStorage.getItem(FIN_STORE)); } catch {} if (!f || !API) return;
   const { status } = await api(`/rally/${f.code}/finish`, { token: f.token });
   if (status === 200 || status === 404 || status === 403) localStorage.removeItem(FIN_STORE);
 }
-// Invitado: copia el estado del servidor (reloj del servidor → reloj de este dispositivo).
-function adoptGuest(j, first) {
+// Copia el estado del servidor (reloj del servidor → reloj de este dispositivo). Lo usan todos los dispositivos del rally.
+const planKey = pl => JSON.stringify((pl || []).map(e => [e.id, e.at]));
+function adoptState(j, first) {
   const off = j.off || 0, sy = R.sync; sy.off = off;
   R.rally = validRally(j.rally) ? { ...j.rally, etapas: j.rally.etapas.map((e, i) => ({ ...e, n: i + 1 })) } : R.rally;
+  if (Number.isSafeInteger(j.seed)) R.seed = j.seed;
   R.parte = Array.isArray(j.parte) ? j.parte : R.parte; R.publicado = !!j.publicado;
   R.done = (j.done || []).map(d => ({ n: d.n, durationMs: d.durationMs, events: d.events || [], inicio: ((d.events || [])[0] || {}).at === 0 ? d.events[0].level : null }));
   const jr = j.run;
-  if (!jr) { R.run = null; return; }
+  if (!jr) { if (R.run && !R.run.finished) { R.run.finished = true; R.run.pausedAt = null; } return; } // otro dispositivo la finalizó
   const waiting = !!jr.waiting;
   // waiting: el servidor publica pausedAt para que un 3.0.x no avance el crono; aquí lo ignoramos (usamos waiting)
   const clock = { startTs: jr.startTs - off, pausedTotal: jr.pausedTotal || 0, pausedAt: waiting ? null : (jr.pausedAt == null ? null : jr.pausedAt - off), waiting };
-  if (R.run && R.run.n === jr.n) { Object.assign(R.run, clock); return; }
-  const plan = jr.events || [];
+  const plan = jr.events || [], sameRun = R.run && R.run.n === jr.n;
+  if (sameRun && planKey(R.run.plan) === planKey(plan)) { Object.assign(R.run, clock, { durationMs: jr.durationMs }); return; }
   R.run = { n: jr.n, durationMs: jr.durationMs, ...clock, plan, events: [], finished: false, inicio: plan[0] && plan[0].at === 0 ? plan[0].level : null };
   const more = document.getElementById('moreBox'); if (more && waiting) more.open = false;
   // lo que pasó antes (al unirse, o hace más de 1 min) va al historial sin alarma
-  const el = elapsedOf(R.run), lim = first ? el : el - MIN;
+  const el = elapsedOf(R.run), lim = first || sameRun ? el : el - MIN;
   const due = ev => R.run.waiting ? ev.at === 0 : ev.at <= lim;
   while (R.run.events.length < plan.length && due(plan[R.run.events.length])) R.run.events.push({ ...plan[R.run.events.length] });
+  // otro dispositivo acaba de empezar la etapa: aquí también suena el timbre de comienzo (nieve o no); la alarma fuerte queda para las de durante la etapa
+  if (!first && !sameRun && Date.now() - R.run.startTs < 2 * MIN) signalStart();
 }
+const adoptIdle = (j, first = false) => { const sy = R && R.sync; if (!sy || (sy.pending || []).length || flush.busy) return false; adoptState(j, first); return true; };
 async function joinRally(raw) {
   const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) return 'El código tiene 6 letras o números (sin O, 0, I ni 1).';
@@ -313,27 +319,31 @@ async function joinRally(raw) {
   if (status === 404) return 'No existe ningún rally con ese código (o ya ha terminado).';
   if (status !== 200 && status !== 429) return 'No se pudo unir al rally. Inténtalo de nuevo.';
   if (j.v !== 3 || !validRally(j.rally)) return 'Ese código es de un rally de la versión anterior: ábrelo en la versión 2.0 (blancolang-ai.github.io/eventos/v2/).';
-  R = { v: 3, seed: null, rally: j.rally, parte: j.parte, publicado: !!j.publicado, run: null, done: [],
-    sync: { role: 'guest', code, off: 0, status: 'ok', subOk: !!sub && status === 200, full: status === 429 } };
-  adoptGuest(j, true); save(); return '';
+  // se trae TODO el estado del rally (estructura, parte, semilla, etapas hechas y en curso) y se guarda en este dispositivo
+  R = { v: 3, seed: Number.isSafeInteger(j.seed) ? j.seed : M.nuevaSemilla(), rally: j.rally, parte: j.parte, publicado: !!j.publicado, run: null, done: [],
+    sync: { role: 'guest', code, off: 0, status: 'ok', subOk: !!sub && status === 200, full: status === 429, pending: [], rev: 0 } };
+  adoptState(j, true); save(); return '';
 }
-async function pollGuest() {
-  const sy = R && R.sync; if (!sy || sy.role !== 'guest' || sy.status === 'gone' || pollGuest.busy) return;
-  pollGuest.busy = true;
+async function pollRally() {
+  const sy = R && R.sync; if (!sy || !sy.code || sy.status === 'gone' || (sy.status === 'local' && sy.role === 'host') || pollRally.busy) return;
+  pollRally.busy = true;
   try {
-    const { status, j } = await api(`/rally/${sy.code}`);
+    const rev0 = sy.rev || 0, { status, j } = await api(`/rally/${sy.code}`);
     if (!R || R.sync !== sy) return;
-    if (status === 200 && j.v === 3) { adoptGuest(j, false); sy.status = 'ok'; alertEvents(catchUp()); }
-    else if (status === 404) { sy.status = 'gone'; if (R.run) R.run.finished = true; }
+    if (status === 200 && j.v === 3) {
+      sy.status = 'ok';
+      if ((sy.rev || 0) === rev0 && !(sy.pending || []).length && !flush.busy) adoptState(j, false); // si hubo cambios locales entre medias, mandan los locales
+    }
+    else if (status === 404) { sy.status = sy.role === 'host' ? 'local' : 'gone'; if (sy.status === 'gone' && R.run) R.run.finished = true; }
     else sy.status = 'offline';
-    save(); render();
-  } finally { pollGuest.busy = false; }
+    save(); tick();
+  } finally { pollRally.busy = false; }
 }
 async function resubscribe() {
   const sy = R && R.sync; if (!sy || !sy.code || sy.status === 'gone') return;
   const sub = await getSub();
   if (!R || R.sync !== sy) return;
-  if (sub) { const { status, j } = await api(`/rally/${sy.code}/join`, { sub, v: 3 }); if (status === 200) { sy.subOk = true; if (sy.role === 'guest' && j.v === 3) adoptGuest(j, false); } else if (status === 429) sy.full = true; }
+  if (sub) { const { status, j } = await api(`/rally/${sy.code}/join`, { sub, v: 3 }); if (status === 200) { sy.subOk = true; if (j.v === 3) adoptIdle(j); } else if (status === 429) sy.full = true; }
   else sy.subOk = false;
   save(); render();
 }
@@ -349,9 +359,9 @@ async function getSubRaw() { try { const s = await (await navigator.serviceWorke
 function syncNote() {
   const sy = R && R.sync;
   if (!R || !sy || !API) return '';
-  if (sy.status === 'gone') return 'El organizador ha borrado el rally.';
+  if (sy.status === 'gone') return 'Este rally ya no existe en el servidor (caducó o lo borró otra versión de la app).';
   if (sy.status === 'local') return '⚠️ Sin conexión con el servidor de avisos: este rally funciona solo en este dispositivo y los avisos solo llegan con la app abierta (alarma local).';
-  if (sy.status === 'offline') return sy.role === 'host' ? '⚠️ Sin conexión: los cambios se enviarán al recuperar internet. Mientras, los avisos con pantalla bloqueada pueden llegar a destiempo.' : '⚠️ Sin conexión: no se puede comprobar lo que hace el organizador.';
+  if (sy.status === 'offline') return '⚠️ Sin conexión: tus cambios se enviarán al recuperar internet y mientras no verás lo de los demás dispositivos. Los avisos con pantalla bloqueada pueden llegar a destiempo.';
   if (sy.status === 'pending') return 'Conectando con el servidor de avisos…';
   if (sy.full) return 'Este rally ya tiene el máximo de 10 dispositivos con avisos: aquí solo sonará con la app abierta.';
   return '';
@@ -400,8 +410,8 @@ function dropRally() {
   if (history.state && history.state.race) goBack();
   render();
 }
-const dropQ = () => isGuest() ? '¿Salir de este rally? (seguirá en los demás dispositivos)' : '¿Empezar un rally nuevo? Se borrará este rally (parte y etapas) en este dispositivo y en los que lo siguen.';
-const askDrop = () => { if (isGuest() && R.sync.status === 'gone') { dropRally(); return true; } if (confirm(dropQ())) { dropRally(); return true; } return false; };
+const dropQ = () => R && R.sync && R.sync.code ? '¿Empezar un rally nuevo? Este rally se quita solo de este dispositivo (en los demás sigue, con el mismo código).' : '¿Empezar un rally nuevo? Se borrará este rally (parte y etapas) en este dispositivo.';
+const askDrop = () => { if (R.sync && R.sync.status === 'gone') { dropRally(); return true; } if (confirm(dropQ())) { dropRally(); return true; } return false; };
 function show(scr) { document.body.dataset.screen = scr; $('#setup').classList.toggle('hidden', scr !== 'setup'); $('#race').classList.toggle('hidden', scr !== 'race'); }
 function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
 function setHTML(el, h) { if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } }
@@ -417,14 +427,11 @@ function render() {
   renderNotif();
   if (!R) return show('setup');
   show('race');
-  const sy = R.sync || {}, guest = isGuest(), host = !guest, run = R.run;
+  const sy = R.sync || {}, run = R.run;
   setText($('#rallyName'), R.rally.nombre);
   $('#codeBox').classList.toggle('hidden', !sy.code);
   $('#codeVal').textContent = fmtCode(sy.code);
-  $('#codeHost').classList.toggle('hidden', guest); $('#codeGuest').classList.toggle('hidden', !guest);
-  $('#shareBtn').classList.toggle('hidden', guest);
-  $('#newBtn').textContent = guest ? 'Salir del rally' : 'Nuevo rally';
-  $('#raceClose').setAttribute('aria-label', guest ? 'Salir del rally' : 'Cerrar rally (nuevo rally)');
+  $('#raceClose').setAttribute('aria-label', 'Cerrar rally (nuevo rally)');
   const sn = syncNote(); setText($('#syncNote'), sn); $('#syncNote').classList.toggle('hidden', !sn);
   const pa = pushActive(); $('#bgWarn').classList.toggle('hidden', pa); $('#pushOk').classList.toggle('hidden', !pa);
   // etapa en curso (o la última)
@@ -435,7 +442,7 @@ function render() {
     if (!run) more.open = true;
     $('#moreSum').textContent = run ? ('Etapa ' + run.n + ': parte y tramos') : 'Parte y tramos';
   }
-  $('#stageCtrls').classList.toggle('hidden', !run || run.finished || guest);
+  $('#stageCtrls').classList.toggle('hidden', !run || run.finished);
   if (run) {
     const el = Math.min(elapsedOf(run), run.durationMs), last = run.events.at(-1), now = Date.now();
     setText($('#stageTitle'), etapaName(run.n) + (run.waiting ? ' · nieve al comienzo' : run.finished ? ' · terminada' : ''));
@@ -454,12 +461,12 @@ function render() {
     const log = (run.events || []).slice().reverse().slice(0, 4).map(e =>
       `<li><time>${e.at === 0 ? 'al comienzo' : fmt(e.at)}</time><span class="lv lv-${esc(e.level || '')}">${esc(e.label)}</span></li>`).join('');
     setHTML($('#stageLog'), log);
-    $('#goBtn').classList.toggle('hidden', guest || !run.waiting || run.finished);
+    $('#goBtn').classList.toggle('hidden', !run.waiting || run.finished);
     $('#pauseBtn').textContent = run.pausedAt ? 'Reanudar' : 'Pausa';
     $('#pauseBtn').disabled = !!run.waiting;
-    for (const b of ['#pauseBtn', '#endStageBtn']) $(b).classList.toggle('hidden', guest || run.finished);
+    for (const b of ['#pauseBtn', '#endStageBtn']) $(b).classList.toggle('hidden', run.finished);
   }
-  const nx = nextEtapa(), canNext = host && nx && (!run || run.finished);
+  const nx = nextEtapa(), canNext = nx && (!run || run.finished);
   $('#nextBtn').classList.toggle('hidden', !canNext);
   $('#nextBtn').disabled = !!(canNext && !R.publicado);
   if (nx) setText($('#nextBtn'), `Comienzo etapa ${nx} · ${etapaOf(nx).corto}`);
@@ -470,9 +477,9 @@ function render() {
   setHTML($('#parte'), R.rally.etapas.map((e, i) => `<li><span>Etapa ${i + 1} · ${esc(e.largo)}</span><b>${R.parte[i]} %</b></li>`).join(''));
   setText($('#parteTag'), R.publicado ? 'Publicado' : 'Borrador');
   $('#parteTag').dataset.pub = R.publicado ? '1' : '0';
-  setText($('#parteHint'), R.publicado ? 'Parte publicado: ya no se puede cambiar (para otro, «Nuevo rally»).' : guest ? 'El organizador aún puede cambiar este parte.' : 'Puedes pedir «Otro parte» hasta marcarlo como publicado.');
-  $('#rerollBtn').classList.toggle('hidden', guest || R.publicado);
-  $('#publishBtn').classList.toggle('hidden', guest || R.publicado);
+  setText($('#parteHint'), R.publicado ? 'Parte publicado: ya no se puede cambiar (para otro, «Nuevo rally»).' : 'Puedes pedir «Otro parte» hasta marcarlo como publicado (en cualquier dispositivo del rally).');
+  $('#rerollBtn').classList.toggle('hidden', R.publicado);
+  $('#publishBtn').classList.toggle('hidden', R.publicado);
   $('#shareParteBtn').classList.toggle('hidden', !navigator.share);
   setHTML($('#etapas'), etapasHTML(R.rally.etapas, null, true));
   // historial de todas las etapas (lo más reciente arriba)
@@ -584,7 +591,7 @@ function init() {
   const clamp = (el, max) => el.addEventListener('change', () => { const t = el.value.trim(); if (/^-?\d+$/.test(t)) el.value = Math.min(max, Math.max(0, +t)); });
   clamp($('#hours'), 48); clamp($('#minutes'), 59);
   $('#goBtn').onclick = () => { if (arrancarEtapa()) tick(); };
-  $('#pauseBtn').onclick = () => { if (isGuest() || !R.run || R.run.waiting) return; R.run.pausedAt ? (resume(), queue('resume')) : (pause(), queue('pause')); render(); };
+  $('#pauseBtn').onclick = () => { if (!R.run || R.run.waiting || R.run.finished) return; R.run.pausedAt ? (resume(), queue('resume')) : (pause(), queue('pause')); render(); };
   $('#endStageBtn').onclick = () => { if (R && R.run && confirm(`¿Finalizar ${etapaName(R.run.n)} ahora? Ya no caerán más nevadas en esta etapa.`)) { endStage(); render(); } };
   $('#newBtn').onclick = $('#raceClose').onclick = askDrop;
   $('#wakeToggle').onchange = e => setWake(e.target.checked);
@@ -605,8 +612,8 @@ function init() {
     const c = fmtCode(R && R.sync && R.sync.code), t = `Código del rally de Eventos: ${c}`;
     try { if (navigator.share) return await navigator.share({ text: t }); await navigator.clipboard.writeText(c); $('#shareBtn').textContent = 'Copiado'; setTimeout(() => $('#shareBtn').textContent = 'Compartir código', 2000); } catch {}
   };
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') { if (isGuest()) pollGuest(); tick(); } });
-  window.addEventListener('online', () => { flush(); retryFinish(); hostCreate(); pollGuest(); });
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') { pollRally(); tick(); } });
+  window.addEventListener('online', () => { flush(); retryFinish(); hostCreate(); pollRally(); });
   // ---- ayuda ----
   $('#helpClose').onclick = () => closeDlg('#help');
   $('#helpBtn').onclick = () => openDlg('#help');
@@ -620,18 +627,19 @@ function init() {
     if (!askDrop()) history.pushState({ race: true }, '');
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { tick(); resubscribe(); pollGuest(); flush(); if ($('#wakeToggle').checked && R && R.run && !R.run.finished) setWake(true); }
+    if (document.visibilityState === 'visible') { tick(); resubscribe(); pollRally(); flush(); if ($('#wakeToggle').checked && R && R.run && !R.run.finished) setWake(true); }
   });
   R = load();
+  if (R && R.seed == null) { R.seed = M.nuevaSemilla(); save(); } // rally guardado por un invitado de 3.0–3.1 (sin semilla): ya puede controlar
   if (history.state && history.state.dlg) goBack();
   ensureRaceState();
   tick();
   setInterval(tick, 1000);
-  setInterval(() => { if (document.visibilityState === 'visible') pollGuest(); }, +(localStorage.getItem('eventos.poll') || 10000));
-  setInterval(() => { if (document.visibilityState === 'visible' && isGuest() && R && R.run && R.run.waiting) pollGuest(); }, 1000);
+  setInterval(() => { if (document.visibilityState === 'visible') pollRally(); }, +(localStorage.getItem('eventos.poll') || 10000));
+  setInterval(() => { if (document.visibilityState === 'visible' && R && R.sync && R.sync.code && R.run && R.run.waiting) pollRally(); }, 1000);
   setInterval(() => { flush(); retryFinish(); if (R && R.sync && R.sync.status === 'local' && !R.sync.code && navigator.onLine) hostCreate(); }, 15000);
   if (R && R.sync && R.sync.status === 'pending') hostCreate();
-  resubscribe(); pollGuest(); flush(); retryFinish();
+  resubscribe(); pollRally(); flush(); retryFinish();
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
     const reloadSoon = () => { if (reloaded) return; if (anyDlg()) return setTimeout(reloadSoon, 1000); reloaded = true; location.reload(); };

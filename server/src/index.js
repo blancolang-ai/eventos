@@ -41,6 +41,7 @@ function cleanRally(x) {
   if (!etapas.every(Boolean) || nsec > 20 || ntr > 60) return null;
   return { nombre: x.nombre, etapas };
 }
+const okSeed = v => Number.isSafeInteger(v);
 const cleanParte = (p, n) => Array.isArray(p) && p.length === n && p.every(v => Number.isInteger(v) && v >= 0 && v <= 100) ? p.slice() : null;
 
 export default {
@@ -103,7 +104,11 @@ export class Rally extends DurableObject {
     return { status: 200, body: { ...this.pub(r), token } };
   }
   async state() { const r = await this.load(); return r ? { status: 200, body: r.v === 3 ? this.pub3(r) : this.pub(r) } : { status: 404, body: { error: 'gone' } }; }
-  async act(act, b) {
+  // 3.2: cualquier dispositivo con el código controla el rally, así que las acciones se encolan una a una (nada de «load → await → put»
+  // entrelazados): dos móviles pulsando a la vez no pueden empezar dos veces la etapa ni descuadrar el reloj.
+  serial(fn) { const run = (this._q || Promise.resolve()).then(fn); this._q = run.catch(() => {}); return run; }
+  act(act, b) { return this.serial(() => this.act0(act, b)); }
+  async act0(act, b) {
     const r = await this.load();
     if (!r) return { status: 404, body: { error: 'gone' } };
     if (r.v === 3) return this.act3(r, act, b);
@@ -129,13 +134,13 @@ export class Rally extends DurableObject {
     const run = r.run ? { n: r.run.n, startTs: r.run.startTs, durationMs: r.run.durationMs, pausedTotal: r.run.pausedTotal,
       // si está esperando la nieve del comienzo, el crono no corre: un cliente 3.0.x lo ve como pausa (elapsed = 0)
       pausedAt: r.run.waiting ? r.run.startTs : r.run.pausedAt, events: r.run.events, waiting: !!r.run.waiting } : null;
-    return { v: 3, code: r.code, serverNow: this.now(), rally: r.rally, parte: r.parte, publicado: r.publicado, run, done: r.done, finished: false };
+    return { v: 3, code: r.code, serverNow: this.now(), rally: r.rally, parte: r.parte, seed: r.seed ?? null, publicado: r.publicado, run, done: r.done, finished: false };
   }
   async create3(code, b) {
     const rally = cleanRally(b.rally), parte = cleanParte(b.parte, rally && rally.etapas.length);
     if (!rally || !parte) return { status: 400, body: { error: 'bad_rally' } };
     const now = this.now(), token = hex(crypto.getRandomValues(new Uint8Array(16)));
-    const r = { v: 3, code, tokenHash: await sha(token), createdAt: now, last: now, rally, parte, publicado: b.publicado === true, run: null, done: [], subs: [] };
+    const r = { v: 3, code, tokenHash: await sha(token), createdAt: now, last: now, rally, parte, seed: okSeed(b.seed) ? b.seed : null, publicado: b.publicado === true, run: null, done: [], subs: [] };
     if (okSub(b.sub)) r.subs.push({ endpoint: b.sub.endpoint, keys: b.sub.keys });
     // si el anfitrión ya había empezado una etapa sin conexión, se crea con ella
     if (b.etapa) { const e = this.startStage(r, b.etapa, now); if (e) return e; await this.flushStartSnow(r); }
@@ -149,6 +154,8 @@ export class Rally extends DurableObject {
       || !ev.every(x => x && str(x.id, 40) && Number.isFinite(x.at) && x.at >= 0 && x.at <= d && str(x.text, 120) && str(x.label, 60) && str(x.icon, 20) && (x.level == null || str(x.level, 10))))
       return { status: 400, body: { error: 'bad_stage' } };
     if ((r.run && r.run.n === n) || r.done.some(x => x.n === n)) return null; // repetido (doble toque o reintento): no cambia nada
+    // 3.2: con varios dispositivos, empezar otra etapa solo vale si la actual ya ha terminado (por tiempo); si no, se queda como estaba
+    if (r.run && !(!r.run.waiting && this.elapsed(r.run, now) >= r.run.durationMs - 5000)) return { status: 409, body: { ...this.pub3(r), error: 'en_curso' } };
     if (r.run) this.endStage(r, now);
     const waiting = e.waiting === true; // 3.1: nieva al comienzo y el crono aún no corre (un 3.0.x no envía esto: arranca ya)
     const at = waiting ? now
@@ -180,16 +187,29 @@ export class Rally extends DurableObject {
       if (act === 'join') { if (r.subs.length >= MAX_SUBS) return { status: 429, body: { ...this.pub3(r), error: 'full' } }; r.subs.push({ endpoint: b.sub.endpoint, keys: b.sub.keys }); }
       r.last = now; await this.put(r); await this.schedule3(r); return { status: 200, body: this.pub3(r) };
     }
-    if (typeof b.token !== 'string' || await sha(b.token) !== r.tokenHash) return { status: 403, body: { error: 'forbidden' } };
-    if (act === 'finish') { await this.wipe(); return { status: 200, body: { finished: true } }; }
+    // 3.2: el código es la credencial; el token del creador ya no hace falta (se acepta por compatibilidad). Solo borrar el rally del servidor
+    // (el «Nuevo rally» de las versiones 3.0–3.1) sigue exigiéndolo.
+    if (act === 'finish') {
+      if (typeof b.token !== 'string' || await sha(b.token) !== r.tokenHash) return { status: 403, body: { error: 'forbidden' } };
+      await this.wipe(); return { status: 200, body: { finished: true } };
+    }
     const run = r.run, at = Number.isFinite(b.at) ? Math.min(now, Math.max(b.at, run ? run.startTs : r.createdAt)) : now;
     if (act === 'parte') {
       const parte = cleanParte(b.parte, r.rally.etapas.length);
       if (!parte) return { status: 400, body: { error: 'bad_parte' } };
       if (r.publicado && JSON.stringify(parte) !== JSON.stringify(r.parte)) return { status: 409, body: { ...this.pub3(r), error: 'publicado' } };
-      r.parte = parte; if (b.publicado === true) r.publicado = true;
+      r.parte = parte; r.seed = okSeed(b.seed) ? b.seed : null; if (b.publicado === true) r.publicado = true; // parte y semilla siempre juntos (mismo plan en todos)
     } else if (act === 'etapa') {
+      if (b.parte !== undefined) { // 3.2: el plan se calculó con este parte; si ya hay otro publicado, que el dispositivo lo recoja y vuelva a intentarlo
+        const parte = cleanParte(b.parte, r.rally.etapas.length);
+        if (!parte) return { status: 400, body: { error: 'bad_parte' } };
+        if (JSON.stringify(parte) !== JSON.stringify(r.parte)) {
+          if (r.publicado) return { status: 409, body: { ...this.pub3(r), error: 'parte' } };
+          r.parte = parte; r.seed = okSeed(b.seed) ? b.seed : null;
+        }
+      }
       const e = this.startStage(r, b, now); if (e) return e;
+      await this.put(r); // primero se guarda; el envío de avisos no deja el estado a medias
       await this.flushStartSnow(r);
     } else if (act === 'arrancar') {
       if (!run) return { status: 409, body: { ...this.pub3(r), error: 'sin_etapa' } };
@@ -230,7 +250,8 @@ export class Rally extends DurableObject {
     }
     await this.ctx.storage.setAlarm(Math.min(...cand));
   }
-  async alarm() {
+  alarm() { return this.serial(() => this.alarm0()); }
+  async alarm0() {
     const r = await this.load(); if (!r) return;
     if (r.v === 3) return this.alarm3(r);
     const now = this.now();
@@ -248,7 +269,7 @@ export class Rally extends DurableObject {
       title: multi ? due.length + ' eventos: ' + due.map(e => e.text).join(', ') : last.text, at: last.at, etapa: last.etapa });
     const cache = new Map();
     const res = await Promise.all(r.subs.map(async s => {
-      try { const resp = await (this.fetchPush || fetch)(await buildPush(s, payload, vapid, cache)); return [404, 410].includes(resp.status) ? null : s; }
+      try { const resp = await (this.fetchPush || fetch)(await buildPush(s, payload, vapid, cache), { signal: AbortSignal.timeout(8000) }); return [404, 410].includes(resp.status) ? null : s; }
       catch { return s; }
     }));
     return res.filter(Boolean);
