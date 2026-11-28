@@ -1,4 +1,4 @@
-// 3.0.1: modelo de nieve (Monte Carlo con semillas fijas: siempre el mismo resultado).
+// 3.0.2: modelo de nieve (Monte Carlo con semillas fijas: siempre el mismo resultado).
 const { test, expect } = require('@playwright/test');
 const M = require('../modelo.js');
 test.beforeEach(({}, ti) => test.skip(ti.project.name !== 'chromium-pixel7', 'prueba de Node: basta un proyecto'));
@@ -10,14 +10,14 @@ test('determinista: misma semilla y etapa = mismo parte y mismo resultado; otra 
   expect(M.etapa(42, 2, 70)).toEqual(M.etapa(42, 2, 70));
   let distinto = 0; for (const s of seeds.slice(0, 500)) if (JSON.stringify(M.etapa(s, 1, 50)) !== JSON.stringify(M.etapa(s, 2, 50))) distinto++;
   expect(distinto).toBeGreaterThan(300);
-  expect(M.START_SNOW_P).toBe(0.5);
+  expect(M.START_SNOW_FACTOR).toBe(0.5);
 });
 test('parte: múltiplos de 10 entre 10 y 90, repartidos por igual', () => {
   const c = {}; for (const s of seeds) for (const p of M.parte(s, 3)) c[p] = (c[p] || 0) + 1;
   expect(Object.keys(c).map(Number).sort((a, b) => a - b)).toEqual([10, 20, 30, 40, 50, 60, 70, 80, 90]);
   for (const k in c) expect(Math.abs(c[k] / (3 * N) - 1 / 9)).toBeLessThan(0.01);
 });
-for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: comienzo ≈ 50 % (no el %), nieve durante ≈ %, intensidades ≈ 1/3, sin duplicar t=0`, () => {
+for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: comienzo ≈ %×0.5, nieve durante ≈ %, intensidades ≈ 1/3, sin duplicar t=0`, () => {
   let ini = 0, hay = 0, cnt = 0;
   const lvIni = { baja: 0, media: 0, alta: 0 }, lvDur = { baja: 0, media: 0, alta: 0 }, dist = {}, bad = [];
   for (const s of seeds) {
@@ -40,7 +40,7 @@ for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: 
     });
   }
   expect(bad).toEqual([]);
-  expect(Math.abs(ini / N - M.START_SNOW_P)).toBeLessThan(0.015);            // comienzo: 50 %, no el % del parte
+  expect(Math.abs(ini / N - (p / 100) * M.START_SNOW_FACTOR)).toBeLessThan(0.015); // comienzo: % del parte × 0.5
   expect(Math.abs(hay / N - p / 100)).toBeLessThan(0.012);                   // % del parte = probabilidad de nieve durante la etapa
   const media = hay ? cnt / hay : 0, esperado = p < 40 ? 1.2 : p < 60 ? 2 : 3;
   expect(Math.abs(media - esperado)).toBeLessThan(0.06);
