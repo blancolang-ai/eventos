@@ -1,6 +1,6 @@
 // 3.0.0: varios móviles (código de rally) y avisos push contra el servidor local (wrangler dev). Excel y datos sintéticos.
 const { test, expect } = require('@playwright/test');
-const { prep, loadRally, startStage, SEEDS, M } = require('./fixtures/ui.js');
+const { prep, loadRally, startStage, openMore, SEEDS, M } = require('./fixtures/ui.js');
 const API = `http://127.0.0.1:${+process.env.EVENTOS_API_PORT || 8795}`;
 test.skip(!!process.env.EVENTOS_URL, 'necesita el servidor local');
 const codeRe = /^[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$/;
@@ -48,16 +48,22 @@ test('varios móviles: mismo parte (también al cambiarlo y publicarlo), misma e
   await expect.poll(() => parte(g), { timeout: 8000 }).toBe(p1);
   page.once('dialog', d => d.accept()); await page.click('#publishBtn');
   await expect(g.locator('#parteTag')).toHaveText('Publicado', { timeout: 8000 });
-  // comienzo de etapa: el invitado ve el mismo resultado y las mismas nevadas
-  await startStage(page, { h: 0, m: 2 });
-  const R = await page.evaluate(() => window.Eventos.state), plan = R.run.plan;
-  await expect(g.locator('#startRes')).toHaveText(await page.locator('#startRes').textContent(), { timeout: 8000 });
+  // comienzo de etapa: el invitado ve el mismo resultado (si nieva al comienzo, el crono espera a «Arrancar»)
+  await startStage(page, { h: 0, m: 2, go: false });
+  const R0 = await page.evaluate(() => window.Eventos.state), plan = R0.run.plan;
+  if (R0.run.waiting) {
+    await expect(g.locator('#current .ctext')).toContainText('NIEVA · intensidad', { timeout: 8000 });
+    await expect(g.locator('#elapsed')).toHaveText('00:00:00');
+    await expect(g.locator('#goBtn')).toBeHidden();
+    await page.click('#goBtn');
+    await expect.poll(async () => g.evaluate(() => !!(window.Eventos.state.run && !window.Eventos.state.run.waiting)), { timeout: 8000 }).toBe(true);
+  }
   const st = await (await request.get(`${API}/rally/${code}`)).json();
   expect(st.run.events.map(e => [e.id, e.at, e.text])).toEqual(plan.map(e => [e.id, e.at, e.text]));
   expect(Math.abs(await secs(g) - await secs(page))).toBeLessThanOrEqual(2);
-  // el invitado ve lo mismo que el organizador ahora (sin esperar a una nevada concreta: pueden caer pronto)
   await expect(g.locator('#current .ctext')).toHaveText(await page.locator('#current .ctext').textContent(), { timeout: 8000 });
   // pausa del organizador → el invitado la ve
+  await openMore(page);
   await page.click('#pauseBtn');
   await expect(g.locator('#pausedTag')).toBeVisible({ timeout: 5000 });
   const a = await secs(g); await g.waitForTimeout(2200); expect(await secs(g)).toBe(a);
@@ -70,6 +76,23 @@ test('varios móviles: mismo parte (también al cambiarlo y publicarlo), misma e
   page.once('dialog', d => d.accept()); await page.click('#newBtn');
   await expect(g.locator('#syncNote')).toHaveText('El organizador ha borrado el rally.', { timeout: 5000 });
   await g.click('#newBtn'); await expect(g.locator('#setup')).toBeVisible();
+  await ctx.close();
+});
+
+test('nieve al comienzo: el invitado ve el crono parado y arranca a la vez que el organizador', async ({ page, browser }, ti) => {
+  const code = await host(page, SEEDS.inicio2);
+  const { ctx, g } = await guest(browser, ti, code);
+  await startStage(page, { h: 0, m: 3, go: false });
+  await expect(page.locator('#current .ctext')).toContainText('NIEVA · intensidad');
+  await expect(page.locator('#elapsed')).toHaveText('00:00:00');
+  await expect(g.locator('#current .ctext')).toContainText('NIEVA · intensidad', { timeout: 8000 });
+  await expect(g.locator('#elapsed')).toHaveText('00:00:00');
+  await expect(g.locator('#goBtn')).toBeHidden();
+  await g.waitForTimeout(1500);
+  await expect(g.locator('#elapsed')).toHaveText('00:00:00');
+  await page.click('#goBtn');
+  await expect.poll(async () => g.evaluate(() => window.Eventos.state.run && !window.Eventos.state.run.waiting), { timeout: 8000 }).toBeTruthy();
+  expect(Math.abs(await secs(g) - await secs(page))).toBeLessThanOrEqual(2);
   await ctx.close();
 });
 
@@ -105,6 +128,7 @@ test('pausa sin conexión: se aplica ya y se envía al volver internet', async (
   await startStage(page, { h: 0, m: 30 });
   await expect.poll(async () => (await (await request.get(`${API}/rally/${code}`)).json()).run?.n, { timeout: 10000 }).toBe(1);
   await context.setOffline(true);
+  await openMore(page);
   await page.click('#pauseBtn'); await expect(page.locator('#pausedTag')).toBeVisible();
   await expect(page.locator('#syncNote')).toContainText('se enviarán al recuperar internet', { timeout: 15000 });
   expect((await (await request.get(`${API}/rally/${code}`)).json()).run.pausedAt).toBeNull();
@@ -172,6 +196,7 @@ test('pantalla del rally con código: sin desbordamiento horizontal y botones vi
   await host(page, SEEDS.seco); await startStage(page, { h: 0, m: 30 });
   const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(o).toBeLessThanOrEqual(0);
+  await openMore(page);
   for (const s of ['#codeBox', '#shareBtn', '#pauseBtn', '#endStageBtn', '#raceClose', '#newBtn']) await expect(page.locator(s)).toBeVisible();
   page.on('dialog', d => d.accept()); await page.click('#newBtn');
 });

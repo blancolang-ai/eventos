@@ -161,3 +161,48 @@ test('API 3.0: crear con una etapa ya empezada sin conexión; un móvil 3.0 que 
   assert.equal((await post(`/rally/${old.code}/etapa`, { token: old.token, n: 1 })).status, 400);
   await post(`/rally/${old.code}/finish`, { token: old.token });
 });
+
+test('API 3.1: si nieva al comienzo el crono espera a «arrancar»; un 3.0.x sigue arrancando al momento', async () => {
+  got = [];
+  const c = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], publicado: true, sub: sub(ua1, 41) })).json();
+  // 3.1: waiting: la nevada del comienzo se avisa ya; la de durante la etapa no, hasta arrancar
+  assert.equal((await post(`/rally/${c.code}/arrancar`, { token: c.token })).status, 409);
+  let st = await (await post(`/rally/${c.code}/etapa`, { token: c.token, n: 1, durationMs: 60e3, waiting: true, events: [nev('s1e1', 0, 1, 'baja'), nev('s1e2', 2000)] })).json();
+  assert.equal(st.run.waiting, true); assert.ok(st.run.pausedAt, 'un 3.0.x lo ve como pausa (crono a 0)');
+  await wait(2500);
+  let pushes = got.filter(g => g.path === '/push/41');
+  assert.equal(pushes.length, 1, 'solo el comienzo, no la de los 2 s');
+  assert.deepEqual(JSON.parse(await decrypt(ua1, pushes[0].body)).ids, ['s1e1']);
+  // pausa mientras espera: no procede
+  assert.equal((await post(`/rally/${c.code}/pause`, { token: c.token })).status, 409);
+  // arrancar: el crono empieza ahora; a los 2 s llega la siguiente
+  got = [];
+  st = await (await post(`/rally/${c.code}/arrancar`, { token: c.token })).json();
+  assert.equal(st.run.waiting, false); assert.equal(st.run.pausedAt, null); assert.ok(st.run.pausedTotal >= 2000);
+  // reintento: no suma más espera
+  const tot = st.run.pausedTotal;
+  const again = await (await post(`/rally/${c.code}/arrancar`, { token: c.token })).json();
+  assert.equal(again.run.pausedTotal, tot);
+  await wait(1200); assert.equal(got.filter(g => g.path === '/push/41').length, 0, 'aún no toca la de durante la etapa');
+  await wait(1500);
+  pushes = got.filter(g => g.path === '/push/41');
+  assert.equal(pushes.length, 1);
+  assert.deepEqual(JSON.parse(await decrypt(ua1, pushes[0].body)).ids, ['s1e2']);
+  await post(`/rally/${c.code}/finish`, { token: c.token });
+  // compat 3.0.x: sin waiting, avisa el comienzo y arranca el crono ya (como hasta ahora)
+  got = [];
+  const old = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], sub: sub(ua1, 42) })).json();
+  st = await (await post(`/rally/${old.code}/etapa`, { token: old.token, n: 1, durationMs: 60e3, events: [nev('s1e1', 0, 1, 'media'), nev('s1e2', 1500)] })).json();
+  assert.equal(st.run.waiting, false);
+  await wait(1200);
+  assert.equal(got.filter(g => g.path === '/push/42').length, 1);
+  assert.equal((await post(`/rally/${old.code}/arrancar`, { token: old.token })).status, 200); // ya iba: no altera
+  await post(`/rally/${old.code}/finish`, { token: old.token });
+  // crear ya en espera (sin conexión) y rally 2.0 no acepta arrancar
+  const w = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], etapa: { n: 1, durationMs: 60e3, waiting: true, events: [nev('s1e1', 0)] } })).json();
+  assert.equal(w.run.waiting, true);
+  await post(`/rally/${w.code}/finish`, { token: w.token });
+  const v2 = await (await post('/rally', { durationMs: 60e3, cfg: { tramos: 3 }, events: [ev('a', 30000)] })).json();
+  assert.equal((await post(`/rally/${v2.code}/arrancar`, { token: v2.token })).status, 400);
+  await post(`/rally/${v2.code}/finish`, { token: v2.token });
+});

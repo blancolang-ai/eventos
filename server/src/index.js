@@ -72,7 +72,7 @@ async function route(req, env) {
   const stub = env.RALLY.get(env.RALLY.idFromName(code));
   const act = p[2] || 'state';
   if (req.method === 'GET' && act === 'state') { const r = await stub.state(); return json(r.body, r.status); }
-  if (req.method === 'POST' && ['join', 'leave', 'pause', 'resume', 'finish', 'parte', 'etapa', 'fin-etapa'].includes(act)) { const r = await stub.act(act, body); return json(r.body, r.status); }
+  if (req.method === 'POST' && ['join', 'leave', 'pause', 'resume', 'finish', 'parte', 'etapa', 'fin-etapa', 'arrancar'].includes(act)) { const r = await stub.act(act, body); return json(r.body, r.status); }
   return json({ error: 'not_found' }, 404);
 }
 
@@ -107,7 +107,7 @@ export class Rally extends DurableObject {
     const r = await this.load();
     if (!r) return { status: 404, body: { error: 'gone' } };
     if (r.v === 3) return this.act3(r, act, b);
-    if (['parte', 'etapa', 'fin-etapa'].includes(act)) return { status: 400, body: { error: 'v2' } };
+    if (['parte', 'etapa', 'fin-etapa', 'arrancar'].includes(act)) return { status: 400, body: { error: 'v2' } };
     if (act === 'join' && b.v === 3) return { status: 200, body: { ...this.pub(r), v: 2 } }; // un móvil 3.0 que se une a un rally 2.0: se le avisa
     if (act === 'join' || act === 'leave') {
       if (!okSub(b.sub)) return act === 'join' ? { status: 200, body: this.pub(r) } : { status: 400, body: { error: 'bad_sub' } };
@@ -126,7 +126,9 @@ export class Rally extends DurableObject {
   }
   // ================= 3.0: rally con parte meteorológico y etapas (cada etapa con su reloj) =================
   pub3(r) {
-    const run = r.run ? { n: r.run.n, startTs: r.run.startTs, durationMs: r.run.durationMs, pausedTotal: r.run.pausedTotal, pausedAt: r.run.pausedAt, events: r.run.events } : null;
+    const run = r.run ? { n: r.run.n, startTs: r.run.startTs, durationMs: r.run.durationMs, pausedTotal: r.run.pausedTotal,
+      // si está esperando la nieve del comienzo, el crono no corre: un cliente 3.0.x lo ve como pausa (elapsed = 0)
+      pausedAt: r.run.waiting ? r.run.startTs : r.run.pausedAt, events: r.run.events, waiting: !!r.run.waiting } : null;
     return { v: 3, code: r.code, serverNow: this.now(), rally: r.rally, parte: r.parte, publicado: r.publicado, run, done: r.done, finished: false };
   }
   async create3(code, b) {
@@ -136,7 +138,7 @@ export class Rally extends DurableObject {
     const r = { v: 3, code, tokenHash: await sha(token), createdAt: now, last: now, rally, parte, publicado: b.publicado === true, run: null, done: [], subs: [] };
     if (okSub(b.sub)) r.subs.push({ endpoint: b.sub.endpoint, keys: b.sub.keys });
     // si el anfitrión ya había empezado una etapa sin conexión, se crea con ella
-    if (b.etapa) { const e = this.startStage(r, b.etapa, now); if (e) return e; }
+    if (b.etapa) { const e = this.startStage(r, b.etapa, now); if (e) return e; await this.flushStartSnow(r); }
     await this.put(r); await this.schedule3(r);
     return { status: 200, body: { ...this.pub3(r), token } };
   }
@@ -148,13 +150,25 @@ export class Rally extends DurableObject {
       return { status: 400, body: { error: 'bad_stage' } };
     if ((r.run && r.run.n === n) || r.done.some(x => x.n === n)) return null; // repetido (doble toque o reintento): no cambia nada
     if (r.run) this.endStage(r, now);
-    const at = Number.isFinite(e.elapsedMs) ? now - Math.min(Math.max(0, e.elapsedMs), d) : Number.isFinite(e.at) ? Math.min(now, Math.max(e.at, now - 24 * 3600e3)) : now;
+    const waiting = e.waiting === true; // 3.1: nieva al comienzo y el crono aún no corre (un 3.0.x no envía esto: arranca ya)
+    const at = waiting ? now
+      : Number.isFinite(e.elapsedMs) ? now - Math.min(Math.max(0, e.elapsedMs), d)
+      : Number.isFinite(e.at) ? Math.min(now, Math.max(e.at, now - 24 * 3600e3)) : now;
     const events = ev.map(x => ({ id: x.id, at: x.at, text: x.text, label: x.label, icon: x.icon, kind: 'clima', level: x.level || null, etapa: n })).sort((a, c) => a.at - c.at);
-    r.run = { n, startTs: at, durationMs: d, pausedTotal: 0, pausedAt: null, events, sent: 0 };
+    r.run = { n, startTs: at, durationMs: d, pausedTotal: 0, pausedAt: null, events, sent: 0, waiting };
     r.publicado = true; // al empezar una etapa el parte queda bloqueado
-    const el = now - at;
-    while (r.run.sent < events.length && events[r.run.sent].at < el - LATE) r.run.sent++;
+    if (!waiting) {
+      const el = now - at;
+      while (r.run.sent < events.length && events[r.run.sent].at < el - LATE) r.run.sent++;
+    }
     return null;
+  }
+  // 3.1: avisa ya de la nevada del comienzo; las de durante la etapa esperan a «arrancar».
+  async flushStartSnow(r) {
+    const run = r.run; if (!run || !run.waiting) return;
+    const due = [];
+    while (run.sent < run.events.length && run.events[run.sent].at === 0) due.push(run.events[run.sent++]);
+    if (due.length) r.subs = await this.send(r, due);
   }
   endStage(r, now) { if (r.run) { r.done.push({ n: r.run.n, durationMs: r.run.durationMs, events: r.run.events, fin: now }); r.run = null; } }
   async act3(r, act, b) {
@@ -176,10 +190,16 @@ export class Rally extends DurableObject {
       r.parte = parte; if (b.publicado === true) r.publicado = true;
     } else if (act === 'etapa') {
       const e = this.startStage(r, b, now); if (e) return e;
+      await this.flushStartSnow(r);
+    } else if (act === 'arrancar') {
+      if (!run) return { status: 409, body: { ...this.pub3(r), error: 'sin_etapa' } };
+      if (run.waiting) { // el crono empieza ahora; las nevadas de durante la etapa se cuentan desde aquí
+        run.waiting = false; run.pausedTotal = Math.max(0, at - run.startTs); run.pausedAt = null;
+      }
     } else if (act === 'fin-etapa') {
       if (run && run.n === b.n) this.endStage(r, now);
     } else if (act === 'pause' || act === 'resume') {
-      if (!run) return { status: 409, body: { ...this.pub3(r), error: 'sin_etapa' } };
+      if (!run || run.waiting) return { status: 409, body: { ...this.pub3(r), error: 'sin_etapa' } };
       if (act === 'pause' && !run.pausedAt) run.pausedAt = at;
       if (act === 'resume' && run.pausedAt) { run.pausedTotal += Math.max(0, at - run.pausedAt); run.pausedAt = null; }
     }
@@ -188,14 +208,14 @@ export class Rally extends DurableObject {
   }
   async schedule3(r) {
     const cand = [r.last + D7], run = r.run;
-    if (run && !run.pausedAt && run.sent < run.events.length) cand.push(run.startTs + run.pausedTotal + run.events[run.sent].at);
+    if (run && !run.waiting && !run.pausedAt && run.sent < run.events.length) cand.push(run.startTs + run.pausedTotal + run.events[run.sent].at);
     await this.ctx.storage.setAlarm(Math.max(this.now() + 50, Math.min(...cand)));
   }
   async alarm3(r) {
     const now = this.now();
     if (now >= r.last + D7) return this.wipe();
     const run = r.run, due = [];
-    if (run && !run.pausedAt) while (run.sent < run.events.length && run.events[run.sent].at <= this.elapsed(run, now) + 500) due.push(run.events[run.sent++]);
+    if (run && !run.waiting && !run.pausedAt) while (run.sent < run.events.length && run.events[run.sent].at <= this.elapsed(run, now) + 500) due.push(run.events[run.sent++]);
     if (due.length) r.subs = await this.send(r, due);
     await this.put(r); await this.schedule3(r);
   }

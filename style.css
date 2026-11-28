@@ -113,7 +113,7 @@ header{padding-top:max(16px,env(safe-area-inset-top))}
 #joinBtn{margin-top:10px}
 .codein{width:100%;font-size:1.6rem;text-align:center;letter-spacing:.15em;text-transform:uppercase;box-sizing:border-box}
 #pushHint{margin-top:4px}
-/* 3.0.0: rally del Excel, parte y etapas */
+/* 3.1.0: etapa con nieve al comienzo (crono parado) y cabecera fija */
 .vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0);pointer-events:none}
 .btnlike{display:flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;border-radius:10px;border:1px solid var(--line);color:var(--txt);cursor:pointer;min-height:44px;line-height:1.2;-webkit-tap-highlight-color:transparent}
 label.btnlike{margin:24px 0 0}
@@ -151,3 +151,28 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 #newBtn{margin-top:28px}
 #nextBtn{margin-top:16px}
 @media (max-width:360px){.grid2{grid-template-columns:1fr}}
+
+.stage-sticky{position:sticky;top:0;z-index:6;background:linear-gradient(#0f2233 70%,#0b1a28);margin:0 -16px;padding:8px 16px 10px;border-bottom:1px solid var(--line)}
+.stage-sticky .tbig{font-size:clamp(2.4rem,12vw,4.2rem)}
+.waiting{margin-top:8px;color:var(--ice);font-weight:800;letter-spacing:.06em;font-size:.85rem}
+#goBtn{margin-top:12px;padding:14px 10px;font-size:1.05rem;letter-spacing:.02em;text-transform:none;line-height:1.25;white-space:normal}
+.current[data-nivel=baja]{background:linear-gradient(160deg,#1a5278,#123049);border-color:#7fd3ff}
+.current[data-nivel=media]{background:linear-gradient(160deg,#5a4a12,#2a2410);border-color:#ffd23f}
+.current[data-nivel=alta]{background:linear-gradient(160deg,#7a2218,#3a1210);border-color:#ff5a3c}
+.current[data-nivel=alta] .ctext{color:#ffe8e4}
+.current[data-nivel=media] .ctext{color:#fff4cc}
+.stagelog{list-style:none;margin:10px 0 0;padding:0;max-height:7.2em;overflow:hidden}
+.stagelog li{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line);font-size:.95rem}
+.stagelog li:last-child{border-bottom:0}
+.stagelog time{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
+.stagelog .lv{font-weight:700}
+.stagelog .lv-baja{color:var(--ice)}.stagelog .lv-media{color:var(--warn)}.stagelog .lv-alta{color:var(--alert)}
+.morebox{margin:12px 0 0;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 12px 8px}
+.morebox > summary{cursor:pointer;font-weight:700;color:var(--snow);padding:14px 0;list-style:none}
+.morebox > summary::-webkit-details-marker{display:none}
+.morebox > summary::before{content:"▸ ";color:var(--ice)}
+.morebox[open] > summary::before{content:"▾ "}
+.morebox.bare{border:none;background:transparent;padding:0;margin:0}
+.morebox.bare > summary{display:none}
+#stageCtrls{margin:8px 0 16px}
+@media (min-width:800px){.stage-sticky{margin:0;padding:8px 0 10px;border-radius:0 0 12px 12px}}

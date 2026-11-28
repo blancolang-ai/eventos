@@ -1,4 +1,4 @@
-// Ayudas de las pruebas de navegador de 3.0.0 (Excel sintético).
+// Ayudas de las pruebas de navegador de 3.1.0 (Excel sintético).
 const { expect } = require('@playwright/test');
 const { makeXlsx } = require('./excel.js');
 const M = require('../../modelo.js');
@@ -20,12 +20,18 @@ async function loadRally(page, path) {
   await page.click('#loadGo');
   await expect(page.locator('#race')).toBeVisible();
 }
-async function startStage(page, { h = 0, m = 1 } = {}) {
+async function startStage(page, { h = 0, m = 1, go = true } = {}) {
   await page.click('#nextBtn');
   await expect(page.locator('#startDlg')).toHaveJSProperty('open', true);
   await page.fill('#hours', String(h)); await page.fill('#minutes', String(m));
   await page.click('#startGo');
   await expect(page.locator('#stage')).toBeVisible();
+  if (go && await page.locator('#goBtn').isVisible()) await page.click('#goBtn');
+}
+async function openMore(page) {
+  const box = page.locator('#moreBox');
+  if (!await box.evaluate(el => el.open)) await page.locator('#moreSum').click();
+  await expect(box).toHaveJSProperty('open', true);
 }
 // Semillas con resultados conocidos para la etapa 1 de un rally de 3 etapas.
 function findSeed(pred, from = 1) { for (let s = from; s < 500000; s++) { const p = M.parte(s, 3), e = M.etapa(s, 1, p[0]); if (pred(e, p, s)) return s; } throw new Error('sin semilla'); }
@@ -34,4 +40,4 @@ const SEEDS = {
   inicio2: findSeed(e => e.inicio && e.nevadas.length >= 2 && e.nevadas[1].f >= 0.04 && e.nevadas[1].f < 0.17 && (!e.nevadas[2] || e.nevadas[2].f >= 0.3)),
   secoLuego: findSeed(e => e.nieve && !e.inicio && e.nevadas[0].f >= 0.04 && e.nevadas[0].f < 0.17)
 };
-module.exports = { prep, loadExcel, loadRally, startStage, SEEDS, M, makeXlsx };
+module.exports = { prep, loadExcel, loadRally, startStage, openMore, SEEDS, M, makeXlsx };
