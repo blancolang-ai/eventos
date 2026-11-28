@@ -174,5 +174,8 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .morebox[open] > summary::before{content:"▾ "}
 .morebox.bare{border:none;background:transparent;padding:0;margin:0}
 .morebox.bare > summary{display:none}
-#stageCtrls{margin:8px 0 16px}
+#stageCtrls{margin:10px 0 0}#stageCtrls button{flex:1;padding:14px 8px;font-size:1.05rem}
 @media (min-width:800px){.stage-sticky{margin:0;padding:8px 0 10px;border-radius:0 0 12px 12px}}
+
+#nextBtn:disabled{opacity:.55;cursor:not-allowed}
+#startNeedPub{text-align:center;margin:8px 0 0;color:var(--warn);font-weight:700}

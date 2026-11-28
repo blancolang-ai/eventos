@@ -77,13 +77,12 @@ function stagePlan(n, durationMs) {
 }
 function archiveRun() { if (R && R.run) { const r = R.run; R.done.push({ n: r.n, durationMs: r.durationMs, events: r.events, inicio: r.inicio }); R.run = null; } }
 function startStage(n, durationMs, now = Date.now()) {
-  if (!isHost() || R.seed == null) return false;
+  if (!isHost() || R.seed == null || !R.publicado) return false; // el parte tiene que estar publicado
   if (R.run && R.run.n === n) return false; // doble toque: ya empezada
   if (R.run && !R.run.finished) return false;
   if (isDone(n)) return false;
   archiveRun();
   const { plan, inicio } = stagePlan(n, durationMs);
-  R.publicado = true;
   R.run = { n, startTs: now, durationMs, pausedTotal: 0, pausedAt: null, plan, events: [], finished: false, inicio, waiting: !!inicio };
   save();
   const more = document.getElementById('moreBox'); if (more) more.open = false;
@@ -398,9 +397,9 @@ function render() {
   if (more) {
     more.classList.toggle('bare', !run);
     if (!run) more.open = true;
-    $('#moreSum').textContent = run ? ('Etapa ' + run.n + ': parte, tramos y controles') : 'Parte, tramos y controles';
+    $('#moreSum').textContent = run ? ('Etapa ' + run.n + ': parte y tramos') : 'Parte y tramos';
   }
-  $('#stageCtrls').classList.toggle('hidden', !run || run.waiting || run.finished || guest);
+  $('#stageCtrls').classList.toggle('hidden', !run || run.finished || guest);
   if (run) {
     const el = Math.min(elapsedOf(run), run.durationMs), last = run.events.at(-1), now = Date.now();
     setText($('#stageTitle'), etapaName(run.n) + (run.waiting ? ' · nieve al comienzo' : run.finished ? ' · terminada' : ''));
@@ -421,11 +420,15 @@ function render() {
     setHTML($('#stageLog'), log);
     $('#goBtn').classList.toggle('hidden', guest || !run.waiting || run.finished);
     $('#pauseBtn').textContent = run.pausedAt ? 'Reanudar' : 'Pausa';
+    $('#pauseBtn').disabled = !!run.waiting;
     for (const b of ['#pauseBtn', '#endStageBtn']) $(b).classList.toggle('hidden', guest || run.finished);
   }
   const nx = nextEtapa(), canNext = host && nx && (!run || run.finished);
   $('#nextBtn').classList.toggle('hidden', !canNext);
+  $('#nextBtn').disabled = !!(canNext && !R.publicado);
   if (nx) setText($('#nextBtn'), `Comienzo etapa ${nx} · ${etapaOf(nx).corto}`);
+  const needPub = $('#startNeedPub');
+  if (needPub) { setText(needPub, 'Publica el parte para poder empezar'); needPub.classList.toggle('hidden', !canNext || !!R.publicado); }
   $('#allDone').classList.toggle('hidden', !!nx || !(run && run.finished));
   // parte
   setHTML($('#parte'), R.rally.etapas.map((e, i) => `<li><span>Etapa ${i + 1} · ${esc(e.largo)}</span><b>${R.parte[i]} %</b></li>`).join(''));
@@ -475,7 +478,7 @@ function showPreview(est, err) {
 }
 // ---- comienzo de etapa ----
 function openStart() {
-  const n = nextEtapa(); if (!n || !isHost()) return;
+  const n = nextEtapa(); if (!n || !isHost() || !R.publicado) return;
   $('#startTitle').textContent = `Comienzo etapa ${n}`;
   setText($('#startInfo'), `${etapaOf(n).largo} · probabilidad de nieve ${R.parte[n - 1]} %`);
   $('#hours').value = String(DEF_MS / 3600000); $('#minutes').value = '0'; $('#startErr').textContent = '';

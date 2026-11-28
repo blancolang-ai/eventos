@@ -20,7 +20,16 @@ async function loadRally(page, path) {
   await page.click('#loadGo');
   await expect(page.locator('#race')).toBeVisible();
 }
+async function publishParte(page) {
+  if (await page.locator('#publishBtn').isVisible()) {
+    page.once('dialog', d => d.accept());
+    await page.click('#publishBtn');
+    await expect(page.locator('#parteTag')).toHaveText('Publicado');
+  }
+}
 async function startStage(page, { h = 0, m = 1, go = true } = {}) {
+  await publishParte(page);
+  await expect(page.locator('#nextBtn')).toBeEnabled();
   await page.click('#nextBtn');
   await expect(page.locator('#startDlg')).toHaveJSProperty('open', true);
   await page.fill('#hours', String(h)); await page.fill('#minutes', String(m));
@@ -40,4 +49,4 @@ const SEEDS = {
   inicio2: findSeed(e => e.inicio && e.nevadas.length >= 2 && e.nevadas[1].f >= 0.04 && e.nevadas[1].f < 0.17 && (!e.nevadas[2] || e.nevadas[2].f >= 0.3)),
   secoLuego: findSeed(e => e.nieve && !e.inicio && e.nevadas[0].f >= 0.04 && e.nevadas[0].f < 0.17)
 };
-module.exports = { prep, loadExcel, loadRally, startStage, openMore, SEEDS, M, makeXlsx };
+module.exports = { prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx };

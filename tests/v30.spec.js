@@ -1,6 +1,6 @@
-// 3.1.0: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
+// 3.1.1: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
 const { test, expect } = require('@playwright/test');
-const { prep, loadExcel, loadRally, startStage, openMore, SEEDS, M, makeXlsx } = require('./fixtures/ui.js');
+const { prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx } = require('./fixtures/ui.js');
 const { sheet } = require('./fixtures/excel.js');
 const MIN = 60e3;
 const accept = page => page.on('dialog', d => d.accept());
@@ -72,10 +72,11 @@ test('copiar parte: solo el % de cada etapa, listo para redes', async ({ page, c
 test('comienzo de etapa: 2 h por defecto; dice que NIEVA y con qué intensidad; nevadas a su hora; pausa; igual al recargar', async ({ page }) => {
   await prep(page, { seed: SEEDS.inicio2, clock: true }); await page.goto('./'); await loadRally(page);
   const res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0]);
+  await publishParte(page);
   await page.click('#nextBtn');
   await expect(page.locator('#startDlg')).toHaveJSProperty('open', true);
   await expect(page.locator('#hours')).toHaveValue('2'); await expect(page.locator('#minutes')).toHaveValue('0');
-  await expect(page.locator('#startLock')).toBeVisible(); // el parte se publicará
+  await expect(page.locator('#startLock')).toBeHidden(); // el parte ya está publicado
   await page.fill('#hours', '1'); await page.click('#startGo');
   await expect(page.locator('#startRes')).toHaveText(`Comienzo de etapa: NIEVA · intensidad ${res.inicio}`);
   await expect(page.locator('#current .ctext')).toHaveText(`NIEVA · intensidad ${res.inicio}`);
@@ -126,6 +127,64 @@ test('etapa que empieza seca: NO NIEVA y más tarde puede nevar; sin nieve: no n
   await expect(page.locator('#stageLog li').first()).toContainText('Nevada ' + res.nevadas[0].nivel);
 });
 
+
+// Botones de etapa visibles en la cabecera fija, sin hacer scroll ni abrir «Parte y tramos».
+async function assertStickyCtrls(page) {
+  await expect(page.locator('#moreBox')).toHaveJSProperty('open', false);
+  for (const s of ['#pauseBtn', '#endStageBtn']) {
+    const btn = page.locator(s);
+    await expect(btn).toBeVisible();
+    const box = await btn.boundingBox();
+    expect(box, s + ' sin caja').toBeTruthy();
+    expect(box.y, s + ' por encima del viewport').toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height, s + ' exige scroll').toBeLessThanOrEqual(await page.evaluate(() => innerHeight));
+    expect(await btn.evaluate(el => !!el.closest('#stageSticky')), s + ' debe estar en la cabecera fija').toBe(true);
+  }
+}
+
+
+test('no se puede empezar una etapa hasta publicar el parte', async ({ page }) => {
+  await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
+  await expect(page.locator('#parteTag')).toHaveText('Borrador');
+  await expect(page.locator('#nextBtn')).toBeVisible();
+  await expect(page.locator('#nextBtn')).toBeDisabled();
+  await expect(page.locator('#startNeedPub')).toHaveText('Publica el parte para poder empezar');
+  await expect(page.locator('#startNeedPub')).toBeVisible();
+  await page.click('#nextBtn', { force: true });
+  await expect(page.locator('#startDlg')).toHaveJSProperty('open', false);
+  expect(await page.evaluate(() => window.Eventos.startStage(1, 60 * 1000))).toBe(false);
+  expect(await page.evaluate(() => window.Eventos.state.run)).toBeNull();
+  await publishParte(page);
+  await expect(page.locator('#nextBtn')).toBeEnabled();
+  await expect(page.locator('#startNeedPub')).toBeHidden();
+  await startStage(page, { h: 0, m: 10 });
+  await expect(page.locator('#stage')).toBeVisible();
+});
+
+test('sin nieve al comienzo: Pausa y Finalizar etapa se ven junto al crono, sin scroll ni desplegar el parte', async ({ page }) => {
+  await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
+  await startStage(page, { h: 0, m: 30 });
+  await expect(page.locator('#goBtn')).toBeHidden();
+  await expect(page.locator('#current .ctext')).toHaveText('No nieva al comienzo');
+  await expect(page.locator('#elapsed')).toHaveText('00:00:00');
+  await assertStickyCtrls(page);
+  await expect(page.locator('#pauseBtn')).toBeEnabled();
+});
+
+test('con nieve al comienzo, tras Arrancar: Pausa y Finalizar etapa se ven junto al crono, sin scroll ni desplegar el parte', async ({ page }) => {
+  await prep(page, { seed: SEEDS.inicio2 }); await page.goto('./'); await loadRally(page);
+  await startStage(page, { h: 0, m: 30, go: false });
+  await expect(page.locator('#goBtn')).toBeVisible();
+  await expect(page.locator('#current .ctext')).toContainText('NIEVA · intensidad');
+  // durante la espera también están a la vista (Pausa, inactiva); Finalizar sí se puede usar
+  await assertStickyCtrls(page);
+  await expect(page.locator('#pauseBtn')).toBeDisabled();
+  await page.click('#goBtn');
+  await expect(page.locator('#goBtn')).toBeHidden();
+  await assertStickyCtrls(page);
+  await expect(page.locator('#pauseBtn')).toBeEnabled();
+});
+
 test('etapa sin nieve, finalizar etapa (con confirmación), siguiente etapa y fin de todas', async ({ page }) => {
   await prep(page, { seed: SEEDS.seco, clock: true }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 0, m: 30 });
@@ -174,7 +233,7 @@ test('diálogos: Ayuda y Comienzo de etapa se cierran con ✕, Atrás y fondo', 
   await page.goBack(); await expect(page.locator('#help')).toHaveJSProperty('open', false);
   await page.click('#helpBtn'); await page.mouse.click(3, 3); await expect(page.locator('#help')).toHaveJSProperty('open', false);
   await page.click('#helpBtn'); await page.click('#helpClose'); await expect(page.locator('#help')).toHaveJSProperty('open', false);
-  await loadRally(page);
+  await loadRally(page); await publishParte(page);
   await page.click('#nextBtn'); await page.click('#startClose'); await expect(page.locator('#startDlg')).toHaveJSProperty('open', false);
   await page.click('#nextBtn'); await page.goBack(); await expect(page.locator('#startDlg')).toHaveJSProperty('open', false); await expect(page.locator('#race')).toBeVisible();
   await page.click('#nextBtn'); await page.click('#startCancel'); await expect(page.locator('#startDlg')).toHaveJSProperty('open', false);
@@ -183,7 +242,7 @@ test('diálogos: Ayuda y Comienzo de etapa se cierran con ✕, Atrás y fondo', 
 });
 
 test('duración de la etapa: validación y límites (máx. 48:00)', async ({ page }) => {
-  await prep(page); await page.goto('./'); await loadRally(page);
+  await prep(page); await page.goto('./'); await loadRally(page); await publishParte(page);
   await page.click('#nextBtn');
   await page.fill('#hours', '0'); await page.fill('#minutes', '0'); await page.click('#startGo'); await expect(page.locator('#startErr')).toHaveText('Indica una duración');
   await page.fill('#hours', '1.5'); await page.click('#startGo'); await expect(page.locator('#startErr')).toContainText('enteros');
@@ -236,6 +295,7 @@ test('accesibilidad: región viva, nombres y botón de carga con teclado', async
   await expect(page.locator('#fileBtn')).toHaveAttribute('role', 'button');
   await expect(page.locator('#current')).toHaveAttribute('aria-live', 'assertive');
   await loadRally(page); await expect(page.locator('#raceClose')).toHaveAccessibleName(/Cerrar rally/);
+  await publishParte(page);
   await page.click('#nextBtn'); await expect(page.locator('#hours')).toHaveAccessibleName(/Horas|Duración/);
   await expect(page.locator('#startClose')).toHaveAccessibleName('Cerrar');
 });
@@ -289,7 +349,7 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
 test('service worker: versión coherente, solo borra sus cachés «eventos-» y no toca /v2/', async ({ page }) => {
   await prep(page); await page.goto('./');
   const sw = await (await page.request.get('sw.js')).text(), v = sw.match(/'eventos-v(\d+\.\d+\.\d+)'/)[1];
-  expect(v).toBe('3.1.0');
+  expect(v).toBe('3.1.1');
   const html = await (await page.request.get('./')).text();
   for (const f of ['app.js', 'style.css', 'xlsx.js', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
   expect(html).toContain('name="app-version" content="' + v + '"');
@@ -303,19 +363,19 @@ test('service worker: versión coherente, solo borra sus cachés «eventos-» y 
   expect(run('https://x.github.io/eventos/v2/app.js')).toBe(false);
 });
 
-test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.1.0', async ({ page }) => {
+test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.1.1', async ({ page }) => {
   await prep(page); await page.goto('./'); await page.evaluate(() => navigator.serviceWorker.ready);
   await page.goto('v2/');
   await expect(page.locator('meta[name=app-version]')).toHaveAttribute('content', '2.0.0');
   await expect(page.locator('#startBtn')).toBeVisible(); await expect(page.locator('.seg[data-name=type]')).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('./'))?.scope || '').catch(() => ''), { timeout: 15000 }).toMatch(/\/v2\/$/);
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.0']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.1']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   // la 2.0 sigue funcionando (rally local)
   await page.fill('#hours', '0'); await page.fill('#minutes', '5'); await page.click('#startBtn'); await expect(page.locator('#race')).toBeVisible();
   await page.goto('./'); await expect(page.locator('#setup')).toBeVisible(); // la 3.0 no ve el rally de la 2.0
   await page.reload();
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.0']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.1']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   const v2sw = await (await page.request.get('v2/sw.js')).text();
   expect(v2sw).toContain("const CACHE = 'eventos2-v2.0.0'"); expect(v2sw).toContain("k.startsWith('eventos2-')");
