@@ -55,7 +55,8 @@ test('varios móviles: mismo parte (también al cambiarlo y publicarlo), misma e
   const st = await (await request.get(`${API}/rally/${code}`)).json();
   expect(st.run.events.map(e => [e.id, e.at, e.text])).toEqual(plan.map(e => [e.id, e.at, e.text]));
   expect(Math.abs(await secs(g) - await secs(page))).toBeLessThanOrEqual(2);
-  if (plan[1]) await expect(g.locator('#current .ctext')).toHaveText(plan[1].label, { timeout: 30000 });
+  // el invitado ve lo mismo que el organizador ahora (sin esperar a una nevada concreta: pueden caer pronto)
+  await expect(g.locator('#current .ctext')).toHaveText(await page.locator('#current .ctext').textContent(), { timeout: 8000 });
   // pausa del organizador → el invitado la ve
   await page.click('#pauseBtn');
   await expect(g.locator('#pausedTag')).toBeVisible({ timeout: 5000 });
@@ -122,8 +123,9 @@ test('sin duplicados: si el aviso push ya mostró la nevada, la app no lanza otr
   await page.evaluate(c => { window.__pushed = 'ev-' + c + '-s1e1'; }, code); // la nevada del comienzo ya llegó por push
   await startStage(page, { h: 0, m: 2 });
   const plan = await page.evaluate(() => window.Eventos.state.run.plan);
-  await expect(page.locator('#history li')).toHaveCount(2, { timeout: 30000 });
-  await expect.poll(() => page.evaluate(() => window.__shown)).toEqual(['ev-' + code + '-' + plan[1].id]);
+  await expect.poll(() => page.locator('#history li').count(), { timeout: 30000 }).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.evaluate(() => window.__shown)).toContain('ev-' + code + '-' + plan[1].id);
+  expect(await page.evaluate(() => window.__shown)).not.toContain('ev-' + code + '-' + plan[0].id);
 });
 
 test('service worker: muestra el push con la etiqueta de la app, avisa a la app abierta y no vuelve a sonar si ya estaba', async () => {

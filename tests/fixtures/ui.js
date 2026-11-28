@@ -31,7 +31,7 @@ async function startStage(page, { h = 0, m = 1 } = {}) {
 function findSeed(pred, from = 1) { for (let s = from; s < 500000; s++) { const p = M.parte(s, 3), e = M.etapa(s, 1, p[0]); if (pred(e, p, s)) return s; } throw new Error('sin semilla'); }
 const SEEDS = {
   seco: findSeed(e => !e.nieve),
-  inicio2: findSeed(e => e.inicio && e.nevadas.length >= 2 && e.nevadas[1].f < 0.17),
-  secoLuego: findSeed(e => e.nieve && !e.inicio && e.nevadas[0].f < 0.17)
+  inicio2: findSeed(e => e.inicio && e.nevadas.length >= 2 && e.nevadas[1].f >= 0.04 && e.nevadas[1].f < 0.17 && (!e.nevadas[2] || e.nevadas[2].f >= 0.3)),
+  secoLuego: findSeed(e => e.nieve && !e.inicio && e.nevadas[0].f >= 0.04 && e.nevadas[0].f < 0.17)
 };
 module.exports = { prep, loadExcel, loadRally, startStage, SEEDS, M, makeXlsx };

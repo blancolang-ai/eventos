@@ -1,10 +1,11 @@
-/* Eventos 3.0.2 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
+/* Eventos 3.0.3 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
  * Parte: % de nieve por etapa (múltiplos de 10, de 10 a 90; 0 % = no nieva nunca).
  * Cuatro sorteos independientes por etapa (semilla del rally + nº de etapa):
  *   1) ¿nieva justo al empezar? probabilidad = % del parte × START_SNOW_FACTOR (0.5), así 20 % → 10 %, 50 % → 25 %, 90 % → 45 %; 0 % → nunca;
  *   2) si nieva al empezar, intensidad baja/media/alta, cada una 1/3;
  *   3) ¿hay nevadas durante la etapa? con probabilidad = % del parte; si las hay, el nº sigue la banda
- *      (baja <40 ≈1, media 40–59 ≈2, alta ≥60 ≈3). Van en el reloj, nunca en t=0 (el comienzo es el sorteo 1);
+ *      (baja <40 ≈1, media 40–59 ≈2, alta ≥60 ≈3). Uniformes en (0, duración], nunca exactamente en t=0
+ *      (el comienzo es el sorteo 1). Separación mínima MIN_SEP entre ellas (≈ 3 min en 2 h); no se apartan de la nevada del comienzo;
  *   4) cada nevada de durante la etapa tiene su intensidad, independiente, también 1/3 cada una. */
 var EventosModelo = (function () {
   'use strict';
@@ -17,6 +18,7 @@ var EventosModelo = (function () {
     return (h ^ h >>> 16) >>> 0;
   }
   var NIVELES = ['baja', 'media', 'alta'], INTENSIDAD = [1 / 3, 1 / 3, 1 / 3], START_SNOW_FACTOR = 0.5;
+  var MIN_SEP = 3 / 120; // ≈ 3 min en una etapa de 2 h; solo entre nevadas de durante la etapa, no respecto al comienzo
   var BANDAS = { baja: [[1, 0.8], [2, 0.2]], media: [[1, 0.2], [2, 0.6], [3, 0.2]], alta: [[2, 0.25], [3, 0.5], [4, 0.25]] };
   var UNIFORME = NIVELES.map(function (k, i) { return [k, INTENSIDAD[i]]; });
   var banda = function (p) { return p < 40 ? 'baja' : p < 60 ? 'media' : 'alta'; };
@@ -42,16 +44,18 @@ var EventosModelo = (function () {
     if (!ini && !hay) return { nieve: false, inicio: null, nevadas: [] };
     var fr = [], resto = hay ? n0 : 0, ok = false;
     for (var t = 0; t < 500 && !ok && resto > 0; t++) {
-      var c = []; for (var i = 0; i < resto; i++) c.push(0.08 + rPos() * 0.82);
-      ok = c.every(function (x) { return x > 0 && x <= 0.9; }) && c.slice().sort(function (a, b) { return a - b; }).every(function (x, i, a) { return i === 0 || x - a[i - 1] >= 0.1; });
-      if (ok) fr = c.sort(function (a, b) { return a - b; });
+      var c = [];
+      for (var i = 0; i < resto; i++) { var f = rPos(); c.push(f === 0 ? Number.EPSILON : f); } // (0, 1]: en cualquier momento, también los primeros minutos
+      var all = c.slice().sort(function (a, b) { return a - b; });
+      ok = all[0] > 0 && all.every(function (x, i) { return i === 0 || x - all[i - 1] >= MIN_SEP; });
+      if (ok) fr = all;
     }
-    if (!ok && resto > 0) { for (var j = 0; j < resto; j++) fr.push(0.08 + (0.9 - 0.08) * (j + 0.5) / resto); }
+    if (!ok && resto > 0) { for (var j = 0; j < resto; j++) fr.push((j + 0.5) / resto); }
     var nevadas = [];
     if (ini) nevadas.push({ f: 0, nivel: elige(rIniInt, UNIFORME) }); // 2: intensidad del comienzo
     fr.forEach(function (f) { nevadas.push({ f: f, nivel: elige(rInt, UNIFORME) }); }); // 4: intensidad de cada una durante la etapa
     return { nieve: true, inicio: ini ? nevadas[0].nivel : null, nevadas: nevadas };
   }
-  return { rng: rng, mix: mix, parte: parte, etapa: etapa, banda: banda, nuevaSemilla: nuevaSemilla, NIVELES: NIVELES, BANDAS: BANDAS, INTENSIDAD: INTENSIDAD, START_SNOW_FACTOR: START_SNOW_FACTOR };
+  return { rng: rng, mix: mix, parte: parte, etapa: etapa, banda: banda, nuevaSemilla: nuevaSemilla, NIVELES: NIVELES, BANDAS: BANDAS, INTENSIDAD: INTENSIDAD, START_SNOW_FACTOR: START_SNOW_FACTOR, MIN_SEP: MIN_SEP };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = EventosModelo;

@@ -1,4 +1,4 @@
-// 3.0.2: modelo de nieve (Monte Carlo con semillas fijas: siempre el mismo resultado).
+// 3.0.3: modelo de nieve (Monte Carlo con semillas fijas: siempre el mismo resultado).
 const { test, expect } = require('@playwright/test');
 const M = require('../modelo.js');
 test.beforeEach(({}, ti) => test.skip(ti.project.name !== 'chromium-pixel7', 'prueba de Node: basta un proyecto'));
@@ -11,6 +11,7 @@ test('determinista: misma semilla y etapa = mismo parte y mismo resultado; otra 
   let distinto = 0; for (const s of seeds.slice(0, 500)) if (JSON.stringify(M.etapa(s, 1, 50)) !== JSON.stringify(M.etapa(s, 2, 50))) distinto++;
   expect(distinto).toBeGreaterThan(300);
   expect(M.START_SNOW_FACTOR).toBe(0.5);
+  expect(M.MIN_SEP).toBe(3 / 120);
 });
 test('parte: múltiplos de 10 entre 10 y 90, repartidos por igual', () => {
   const c = {}; for (const s of seeds) for (const p of M.parte(s, 3)) c[p] = (c[p] || 0) + 1;
@@ -26,7 +27,7 @@ for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: 
     if (r.inicio) {
       ini++; lvIni[r.inicio]++;
       if (r.nevadas[0].f !== 0 || r.inicio !== r.nevadas[0].nivel) bad.push(['comienzo', s]);
-    } else if (r.nevadas[0] && r.nevadas[0].f < 0.08) bad.push(['demasiado pronto', s]);
+    } else if (r.nevadas[0] && r.nevadas[0].f <= 0) bad.push(['durante en t=0', s]);
     if (enCurso.length) {
       hay++; cnt += enCurso.length; dist[enCurso.length] = (dist[enCurso.length] || 0) + 1;
     }
@@ -34,9 +35,8 @@ for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: 
     if ((r.inicio || enCurso.length) && !r.nieve) bad.push(['nieve false', s]);
     enCurso.forEach((x, i) => {
       lvDur[x.nivel]++;
-      if (x.f === 0) bad.push(['durante en t=0', s]);
-      if (x.f > 0.9) bad.push(['último 10 %', s]);
-      if (i && x.f - enCurso[i - 1].f < 0.1 - 1e-12) bad.push(['separación', s]);
+      if (x.f <= 0 || x.f > 1) bad.push(['fuera de (0, 1]', s]);
+      if (i && x.f - enCurso[i - 1].f < M.MIN_SEP - 1e-12) bad.push(['separación', s]);
     });
   }
   expect(bad).toEqual([]);
@@ -48,6 +48,21 @@ for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: 
   expect(unif(lvIni.baja / ti)).toBeLessThan(0.025); expect(unif(lvIni.media / ti)).toBeLessThan(0.025); expect(unif(lvIni.alta / ti)).toBeLessThan(0.025);
   expect(unif(lvDur.baja / td)).toBeLessThan(0.025); expect(unif(lvDur.media / td)).toBeLessThan(0.025); expect(unif(lvDur.alta / td)).toBeLessThan(0.025);
   expect(Math.max(0, ...Object.keys(dist).map(Number))).toBeLessThanOrEqual(4);
+});
+test('los primeros 10 % de la etapa reciben su parte proporcional de nevadas, también si ya nevó al comienzo', () => {
+  for (const p of [20, 50, 90]) {
+    let tot = 0, early = 0, totIni = 0, earlyIni = 0;
+    for (const s of seeds) {
+      const r = M.etapa(s, 1, p), enCurso = r.nevadas.filter(x => x.f > 0);
+      if (!enCurso.length) continue;
+      tot += enCurso.length; early += enCurso.filter(x => x.f <= 0.1).length;
+      if (r.inicio) { totIni += enCurso.length; earlyIni += enCurso.filter(x => x.f <= 0.1).length; }
+    }
+    expect(tot).toBeGreaterThan(1000);
+    expect(Math.abs(early / tot - 0.1)).toBeLessThan(0.02);           // ≈ 10 % de las nevadas caen en el primer 10 %
+    expect(totIni).toBeGreaterThan(200);
+    expect(Math.abs(earlyIni / totIni - 0.1)).toBeLessThan(0.02);     // igual aunque ya nieve al comienzo (no se apartan de t=0)
+  }
 });
 test('0 %: nunca nieva, ni al comienzo ni durante la etapa', () => {
   expect(seeds.slice(0, 5000).some(s => { const r = M.etapa(s, 1, 0); return r.nieve || r.inicio || r.nevadas.length; })).toBe(false);
