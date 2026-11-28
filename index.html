@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="app-version" content="3.1.1">
+<meta name="app-version" content="3.1.2">
 <!-- Dirección del servidor de avisos (Cloudflare Worker). Vacía = sin avisos push ni rallies compartidos (todo local). -->
 <meta name="push-api" content="https://eventos-push.blancolang.workers.dev">
 <meta name="theme-color" content="#0f2233">
@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Eventos">
-<link rel="stylesheet" href="style.css?v=3.1.1">
+<link rel="stylesheet" href="style.css?v=3.1.2">
 </head>
 <body>
 <header>
@@ -92,7 +92,7 @@
   </div>
   </details>
 
-  <p id="pushOk" class="okbox hidden">🔔 Avisos con pantalla bloqueada activos: las nevadas llegarán aunque el móvil esté bloqueado (con el tono normal de notificación). Con la app abierta suena además la alarma fuerte.</p>
+  <p id="pushOk" class="okbox hidden">🔔 Avisos con pantalla bloqueada activos: las nevadas llegarán aunque el móvil esté bloqueado (con el tono normal de notificación). Con la app abierta, al comienzo suena un timbre corto de dos notas y, en las nevadas de durante la etapa, la alarma fuerte.</p>
   <p id="bgWarn" class="note">⚠️ Con el móvil bloqueado o la app en segundo plano, las alertas no llegan a tiempo: aparecen al volver a la app. Mantén la app abierta y activa «Mantener pantalla encendida».</p>
   <p id="notifStatusRace" class="note hidden" role="status"></p>
   <label class="toggle"><input type="checkbox" id="wakeToggle"> Mantener pantalla encendida</label>
@@ -113,7 +113,7 @@
   <p><b>Intensidad</b> (baja, media o alta): indica cuánta harina se echa en pista. Tanto la del comienzo como cada una de durante la etapa se sortean por igual (1 de cada 3), con independencia del número de nevadas.</p>
   <p>El resultado de cada etapa queda fijado por el rally: recargar la página o pulsar dos veces da siempre lo mismo.</p>
   <p><b>Pausa</b> congela el tiempo de la etapa y las nevadas (ideal para comer). <b>Finalizar etapa</b> la termina antes de tiempo. <b>Nuevo rally</b> borra este rally (parte y etapas) para cargar otro Excel.</p>
-  <p>Cada nevada muestra una notificación (si están permitidas), suena una alarma fuerte y el móvil vibra (en Android; iPhone no permite vibrar desde la web). Activa «Mantener pantalla encendida» para que la pantalla no se apague.</p>
+  <p>Al pulsar «Comienzo etapa X» suena un timbre corto de dos notas (nieve o no) y, si nieva al comenzar, la notificación se etiqueta como «Comienzo». Cada nevada de durante la etapa muestra una notificación, suena la alarma fuerte y el móvil vibra con un patrón más marcado (en Android; iPhone no permite vibrar desde la web). Activa «Mantener pantalla encendida» para que la pantalla no se apague.</p>
   <p class="note">⚠️ Con el móvil bloqueado durante mucho tiempo, el navegador puede suspender la app y las alertas pueden no llegar a tiempo. Se muestran al volver a abrir la app.</p>
   <p><b>Varios móviles</b>: al cargar el rally se muestra un código de 6 caracteres. En otros móviles u ordenadores pulsa «Unirse a un rally con código» para ver el mismo parte y las mismas nevadas, con avisos aunque el móvil esté bloqueado (en iPhone, con la app añadida a la pantalla de inicio). Solo el dispositivo que cargó el Excel cambia el parte, empieza etapas, pausa o borra el rally. Al servidor solo van el nombre del rally, las etapas, secciones y tramos, el parte y las nevadas; nunca pilotos ni tiempos. Se borra con «Nuevo rally» o 7 días después de la última actividad.</p>
   <p class="hint">¿Un rally empezado con la versión anterior? Sigue disponible en <a href="v2/">la versión 2.0</a>.</p>
@@ -151,8 +151,8 @@
   <p id="startErr" class="err" role="alert"></p>
   <div class="setactions"><button type="button" id="startCancel">Cancelar</button><button id="startGo" class="primary">Comenzar</button></div>
 </dialog>
-<script src="xlsx.js?v=3.1.1"></script>
-<script src="modelo.js?v=3.1.1"></script>
-<script src="app.js?v=3.1.1"></script>
+<script src="xlsx.js?v=3.1.2"></script>
+<script src="modelo.js?v=3.1.2"></script>
+<script src="app.js?v=3.1.2"></script>
 </body>
 </html>

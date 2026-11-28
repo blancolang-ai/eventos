@@ -1,4 +1,4 @@
-const CACHE = 'eventos-v3.1.1';
+const CACHE = 'eventos-v3.1.2';
 const ASSETS = ['./','index.html','style.css','app.js','xlsx.js','modelo.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','assets/logo-cobreces.webp','assets/logo-wrslot.webp'];
 // Instala saltando la caché HTTP para no guardar archivos antiguos.
 self.addEventListener('install', e => {
@@ -24,20 +24,25 @@ self.addEventListener('notificationclick', e => {
 });
 // Aviso push del servidor (3.0: nevadas de la etapa en curso). iOS exige mostrar SIEMPRE una notificación por cada push.
 // Misma etiqueta que la notificación local (app.js → evTag) para que el mismo evento no salga dos veces.
+// at === 0: nevada (o aviso) de comienzo de etapa; el resto, nevada durante la etapa.
 self.addEventListener('push', e => {
   let d = {}; try { d = e.data ? e.data.json() : {}; } catch {}
   const ids = Array.isArray(d.ids) ? d.ids : [], tag = d.code && ids.length ? 'ev-' + d.code + '-' + ids.at(-1) : 'eventos-push';
+  const inicio = d.at === 0;
   const icon = d.kind === 'clima' ? '❄ ' : '⚠ ';
-  const pad = n => String(n).padStart(2, '0'), s = Math.floor((d.at || 0) / 1000);
-  const hms = pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60);
-  const body = d.etapa ? 'Etapa ' + d.etapa + ' · ' + hms : 'Tiempo de rally ' + hms;
+  const pad = n => String(n).padStart(2, '0'), sec = Math.floor((d.at || 0) / 1000);
+  const hms = pad(Math.floor(sec / 3600)) + ':' + pad(Math.floor(sec / 60) % 60) + ':' + pad(sec % 60);
+  const short = d.title ? String(d.title).replace(/^Etapa \d+ \([^)]+\):\s*/, '').replace(/ al comienzo$/, '') : 'Nevada';
+  const title = inicio ? '❄ Comienzo · ' + short : icon + (d.title || 'Nevada');
+  const body = inicio && d.etapa ? 'Etapa ' + d.etapa + ' · al comienzo' : d.etapa ? 'Etapa ' + d.etapa + ' · ' + hms : 'Tiempo de rally ' + hms;
+  const vib = inicio ? [200, 120, 200] : [400, 150, 400, 150, 800];
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async cs => {
     const open = cs.filter(c => c.visibilityState === 'visible');
-    cs.forEach(c => c.postMessage({ type: 'push', ids, code: d.code })); // la app abierta lanza su alarma fuerte local
+    cs.forEach(c => c.postMessage({ type: 'push', ids, code: d.code })); // la app abierta lanza el sonido local (timbre o alarma)
     const prev = await self.registration.getNotifications({ tag });
     const quiet = open.length > 0 || prev.length > 0; // ya avisado (app abierta o notificación local): se reemplaza sin volver a sonar
-    return self.registration.showNotification(icon + (d.title || 'Nevada'), { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
-      renotify: !quiet, silent: quiet, requireInteraction: true, vibrate: [400, 150, 400, 150, 800], data: { code: d.code, ids } });
+    return self.registration.showNotification(title, { body, tag, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png',
+      renotify: !quiet, silent: quiet, requireInteraction: true, vibrate: vib, data: { code: d.code, ids, inicio } });
   }));
 });
 // iOS/Chrome pueden renovar la suscripción: la app la vuelve a registrar al abrirse (resubscribe en app.js).

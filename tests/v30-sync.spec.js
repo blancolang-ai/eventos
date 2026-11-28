@@ -56,11 +56,13 @@ test('varios móviles: mismo parte (también al cambiarlo y publicarlo), misma e
     await expect(g.locator('#elapsed')).toHaveText('00:00:00');
     await expect(g.locator('#goBtn')).toBeHidden();
     await page.click('#goBtn');
-    await expect.poll(async () => g.evaluate(() => !!(window.Eventos.state.run && !window.Eventos.state.run.waiting)), { timeout: 8000 }).toBe(true);
   }
+  // El parte se puede haber relanzado: a veces no nieva al comienzo y el crono arranca solo.
+  // En ese caso también hay que esperar a que el invitado reciba la etapa (el sondeo es 1 s).
+  await expect.poll(async () => g.evaluate(() => !!(window.Eventos.state.run && !window.Eventos.state.run.waiting)), { timeout: 8000 }).toBe(true);
   const st = await (await request.get(`${API}/rally/${code}`)).json();
   expect(st.run.events.map(e => [e.id, e.at, e.text])).toEqual(plan.map(e => [e.id, e.at, e.text]));
-  expect(Math.abs(await secs(g) - await secs(page))).toBeLessThanOrEqual(2);
+  await expect.poll(async () => Math.abs(await secs(g) - await secs(page)), { timeout: 8000 }).toBeLessThanOrEqual(2);
   await expect(g.locator('#current .ctext')).toHaveText(await page.locator('#current .ctext').textContent(), { timeout: 8000 });
   // pausa del organizador → el invitado la ve
   await openMore(page);
@@ -164,7 +166,9 @@ test('service worker: muestra el push con la etiqueta de la app, avisa a la app 
   };
   const closed = await run({ visible: null, prev: false });
   expect(closed.shown).toHaveLength(1);
-  expect(closed.shown[0]).toMatchObject({ t: '❄ Etapa 2 (Lunes): Nevada alta', tag: 'ev-ABCDEF-s2e2', body: 'Etapa 2 · 00:01:05', silent: false, renotify: true });
+  expect(closed.shown[0]).toMatchObject({ t: '❄ Etapa 2 (Lunes): Nevada alta', tag: 'ev-ABCDEF-s2e2', body: 'Etapa 2 · 00:01:05', silent: false, renotify: true, vibrate: [400, 150, 400, 150, 800] });
+  const start = await run({ visible: null, prev: false, data: { code: 'ABCDEF', ids: ['s1e1'], kind: 'clima', title: 'Etapa 1 (Viernes): Nevada baja al comienzo', at: 0, etapa: 1 } });
+  expect(start.shown[0]).toMatchObject({ t: '❄ Comienzo · Nevada baja', tag: 'ev-ABCDEF-s1e1', body: 'Etapa 1 · al comienzo', vibrate: [200, 120, 200] });
   const open = await run({ visible: true, prev: false });
   expect(open.msgs).toEqual([{ type: 'push', ids: ['s2e1', 's2e2'], code: 'ABCDEF' }]);
   expect(open.shown[0]).toMatchObject({ tag: 'ev-ABCDEF-s2e2', silent: true });

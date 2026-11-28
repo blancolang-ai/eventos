@@ -1,4 +1,4 @@
-// 3.1.1: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
+// 3.1.2: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
 const { test, expect } = require('@playwright/test');
 const { prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx } = require('./fixtures/ui.js');
 const { sheet } = require('./fixtures/excel.js');
@@ -313,6 +313,25 @@ test('estado de notificaciones: denegado / no soportado / iPhone sin instalar / 
   await expect(p.locator('#notifStatus')).toBeHidden(); await c.close();
 });
 
+test('el comienzo suena un timbre corto (nieve o no); las nevadas de durante la etapa, la alarma fuerte', async ({ page, browser }) => {
+  await prep(page, { seed: SEEDS.seco, clock: true }); await page.goto('./'); await loadRally(page);
+  await page.evaluate(() => window.Eventos.clearSounds());
+  await startStage(page, { h: 0, m: 10 });
+  expect(await page.evaluate(() => window.Eventos.sounds)).toEqual(['chime']); // no nieva al comienzo: solo el timbre
+  const ctx = await browser.newContext(); const p = await ctx.newPage();
+  await prep(p, { seed: SEEDS.inicio2, clock: true }); await p.goto('./'); await loadRally(p);
+  await p.evaluate(() => window.Eventos.clearSounds());
+  await startStage(p, { h: 0, m: 10, go: false });
+  expect(await p.evaluate(() => window.Eventos.sounds)).toEqual(['chime']); // nieva al comienzo: también el timbre, no la alarma
+  await p.click('#goBtn');
+  expect(await p.evaluate(() => window.Eventos.sounds)).toEqual(['chime']); // arrancar el crono no vuelve a sonar
+  const at = await p.evaluate(() => (window.Eventos.state.run.plan.find(e => e.at > 0) || {}).at);
+  expect(at).toBeGreaterThan(0);
+  await p.clock.runFor(at + 1000);
+  expect(await p.evaluate(() => window.Eventos.sounds)).toEqual(['chime', 'alarm']);
+  await ctx.close();
+});
+
 test('notificación con etiqueta única por nevada y aviso de móvil bloqueado', async ({ page }, ti) => {
   test.skip(ti.project.name === 'webkit-iphone13', 'iPhone en Safari sin instalar no tiene notificaciones');
   await page.addInitScript(() => { Object.defineProperty(Notification, 'permission', { get: () => 'granted' }); });
@@ -325,7 +344,8 @@ test('notificación con etiqueta única por nevada y aviso de móvil bloqueado',
   const n = await page.evaluate(() => window.__n), res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0]);
   expect(n.length).toBe(res.nevadas.length);
   expect(new Set(n.map(x => x[1])).size).toBe(n.length);
-  expect(n[0][0]).toBe(`❄ Etapa 1 (Domingo): Nevada ${res.inicio} al comienzo`); expect(n[0][2]).toBe('Etapa 1 · 00:00:00');
+  expect(n[0][0]).toBe(`❄ Comienzo · Nevada ${res.inicio}`); expect(n[0][2]).toBe('Etapa 1 · al comienzo');
+  expect(n.slice(1).every(x => /^❄ /.test(x[0]) && !x[0].includes('Comienzo'))).toBe(true);
 });
 
 for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbordes y sin errores de consola`, async ({ browser }) => {
@@ -349,7 +369,7 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
 test('service worker: versión coherente, solo borra sus cachés «eventos-» y no toca /v2/', async ({ page }) => {
   await prep(page); await page.goto('./');
   const sw = await (await page.request.get('sw.js')).text(), v = sw.match(/'eventos-v(\d+\.\d+\.\d+)'/)[1];
-  expect(v).toBe('3.1.1');
+  expect(v).toBe('3.1.2');
   const html = await (await page.request.get('./')).text();
   for (const f of ['app.js', 'style.css', 'xlsx.js', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
   expect(html).toContain('name="app-version" content="' + v + '"');
@@ -363,19 +383,19 @@ test('service worker: versión coherente, solo borra sus cachés «eventos-» y 
   expect(run('https://x.github.io/eventos/v2/app.js')).toBe(false);
 });
 
-test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.1.1', async ({ page }) => {
+test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.1.2', async ({ page }) => {
   await prep(page); await page.goto('./'); await page.evaluate(() => navigator.serviceWorker.ready);
   await page.goto('v2/');
   await expect(page.locator('meta[name=app-version]')).toHaveAttribute('content', '2.0.0');
   await expect(page.locator('#startBtn')).toBeVisible(); await expect(page.locator('.seg[data-name=type]')).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('./'))?.scope || '').catch(() => ''), { timeout: 15000 }).toMatch(/\/v2\/$/);
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.1']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.2']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   // la 2.0 sigue funcionando (rally local)
   await page.fill('#hours', '0'); await page.fill('#minutes', '5'); await page.click('#startBtn'); await expect(page.locator('#race')).toBeVisible();
   await page.goto('./'); await expect(page.locator('#setup')).toBeVisible(); // la 3.0 no ve el rally de la 2.0
   await page.reload();
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.1']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.1.2']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   const v2sw = await (await page.request.get('v2/sw.js')).text();
   expect(v2sw).toContain("const CACHE = 'eventos2-v2.0.0'"); expect(v2sw).toContain("k.startsWith('eventos2-')");

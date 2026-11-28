@@ -87,6 +87,8 @@ function startStage(n, durationMs, now = Date.now()) {
   save();
   const more = document.getElementById('moreBox'); if (more) more.open = false;
   queue('etapa', { n, durationMs, events: plan, waiting: !!inicio });
+  skipStartSound = true;
+  signalStart(); // timbre de comienzo, nieve o no
   return true;
 }
 // Tras la nieve del comienzo: arranca el crono. Las nevadas de durante la etapa se cuentan desde ahora.
@@ -128,10 +130,31 @@ function parteText() {
 
 // ===== Alertas =====
 let audioCtx = null, wakeLock = null;
-function alarm() {
+const sounds = []; // pruebas: 'chime' (comienzo de etapa) o 'alarm' (nevada durante la etapa)
+const VIB_START = [200, 120, 200], VIB_SNOW = [400, 150, 400, 150, 800];
+function unlockAudio() {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume(); } catch (e) { /* sin audio */ }
+}
+// Timbre corto de dos tonos: resultado del comienzo (nieve o no).
+function chime() {
+  sounds.push('chime');
   try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    audioCtx.resume();
+    unlockAudio();
+    if (!audioCtx) return;
+    const t0 = audioCtx.currentTime, g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.28, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.55); g.connect(audioCtx.destination);
+    [392, 523].forEach((f, i) => { // Sol–Do, sinusoidales
+      const o = audioCtx.createOscillator(); o.type = 'sine'; o.frequency.value = f;
+      o.connect(g); o.start(t0 + i * 0.18); o.stop(t0 + i * 0.18 + 0.2);
+    });
+  } catch (e) { /* sin audio */ }
+}
+// Alarma fuerte: solo nevadas de durante la etapa.
+function alarm() {
+  sounds.push('alarm');
+  try {
+    unlockAudio();
+    if (!audioCtx) return;
     const t0 = audioCtx.currentTime, g = audioCtx.createGain();
     g.gain.value = 0.9; g.connect(audioCtx.destination);
     for (let i = 0; i < 6; i++) {
@@ -141,24 +164,37 @@ function alarm() {
     }
   } catch (e) { /* sin audio */ }
 }
+function signalStart() { chime(); if (navigator.vibrate) navigator.vibrate(VIB_START); }
+let skipStartSound = false; // el gesto de «Comenzar» ya ha sonado el timbre
 // Misma etiqueta que el aviso push (sw.js) para que nunca salgan dos notificaciones del mismo evento.
 const evTag = ev => R && R.sync && R.sync.code ? 'ev-' + R.sync.code + '-' + ev.id : 'eventos-' + (R && R.run ? R.run.startTs : 0) + '-' + ev.id;
 async function notify(ev) {
   if (!('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
   try {
-    const reg = await navigator.serviceWorker.ready, tag = evTag(ev);
+    const reg = await navigator.serviceWorker.ready, tag = evTag(ev), inicio = ev.at === 0;
     if (reg.getNotifications && (await reg.getNotifications({ tag })).length) return; // ya avisado por push
-    await reg.showNotification('❄ ' + ev.text, { body: `Etapa ${ev.etapa} · ${fmt(ev.at)}`, icon: 'icons/icon-192.png',
-      badge: 'icons/icon-192.png', tag, renotify: true, requireInteraction: true, vibrate: [400, 150, 400, 150, 800] });
+    const title = inicio ? '❄ Comienzo · ' + ev.label : '❄ ' + ev.text;
+    const body = inicio ? `Etapa ${ev.etapa} · al comienzo` : `Etapa ${ev.etapa} · ${fmt(ev.at)}`;
+    await reg.showNotification(title, { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag, renotify: true, requireInteraction: true,
+      vibrate: inicio ? VIB_START : VIB_SNOW });
   } catch (e) { /* ignore */ }
+}
+function flashCurrent() {
+  const c = $('#current'); if (!c) return; c.classList.remove('alert'); void c.offsetWidth; c.classList.add('alert');
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
+function alertStart(evs, { sound = true } = {}) {
+  if (!evs.length) return;
+  if (sound) signalStart(); // si el gesto de Comenzar ya lo ha hecho, solo queda avisar
+  notify(evs[0]);
+  flashCurrent();
 }
 function alertEvents(evs) {
   if (!evs.length) return;
   alarm();
-  if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 800]);
-  notify(evs.length > 1 ? { ...evs.at(-1), text: evs.length + ' nevadas: ' + evs.map(e => e.label).join(', ') } : evs[0]);
-  const c = $('#current'); c.classList.remove('alert'); void c.offsetWidth; c.classList.add('alert');
-  window.scrollTo({ top: 0, behavior: 'auto' });
+  if (navigator.vibrate) navigator.vibrate(VIB_SNOW);
+  notify(evs.length > 1 ? { ...evs.at(-1), text: evs.length + ' nevadas: ' + evs.map(e => e.label).join(', '), at: evs.at(-1).at } : evs[0]);
+  flashCurrent();
 }
 async function setWake(on) {
   try {
@@ -445,7 +481,13 @@ function render() {
   setHTML($('#history'), hh || '<li class="empty">Sin nevadas todavía</li>');
   $('#notifBtn').classList.toggle('hidden', !('Notification' in window) || Notification.permission !== 'default' || (isIOS() && !isStandalone()));
 }
-function tick() { alertEvents(catchUp()); render(); }
+function tick() {
+  const fired = catchUp(), start = fired.filter(e => e.at === 0), mid = fired.filter(e => e.at > 0);
+  if (start.length) alertStart(start, { sound: !skipStartSound });
+  skipStartSound = false;
+  if (mid.length) alertEvents(mid);
+  render();
+}
 
 // ---- carga del Excel ----
 let book = null; // getXml del Excel abierto (solo mientras el diálogo está abierto)
@@ -515,7 +557,7 @@ function init() {
   $('#loadClose').onclick = $('#loadCancel').onclick = () => closeDlg('#load');
   $('#loadGo').onclick = () => {
     if (!preview || R) return;
-    alarm(); // gesto del usuario: activa el audio
+    unlockAudio(); // gesto del usuario: activa el audio
     const perm = 'Notification' in window && Notification.permission === 'default' ? Notification.requestPermission().catch(() => {}) : Promise.resolve();
     newRally(preview, window.__EVENTOS_TEST_SEED ?? undefined); preview = null; book = null; // (las pruebas fijan la semilla)
     if (!API) R.sync = null;
@@ -535,7 +577,7 @@ function init() {
   $('#startGo').onclick = () => {
     const ms = readDuration(); if (typeof ms === 'string') { $('#startErr').textContent = ms; return; }
     const n = +$('#startGo').dataset.n;
-    alarm(); // desbloquea el audio con un gesto del usuario
+    unlockAudio(); // gesto del usuario: activa el audio (el timbre de comienzo lo lanza startStage)
     startStage(n, ms);
     closeDlg('#startDlg'); tick();
   };
@@ -552,7 +594,7 @@ function init() {
   $('#joinClose').onclick = $('#joinCancel').onclick = () => closeDlg('#join');
   $('#joinCode').addEventListener('input', e => { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); e.target.value = v.length > 3 ? v.slice(0, 3) + '-' + v.slice(3) : v; });
   $('#joinForm').onsubmit = async e => {
-    e.preventDefault(); alarm();
+    e.preventDefault(); unlockAudio();
     const b = $('#joinGo'); b.disabled = true; $('#joinErr').textContent = 'Conectando…';
     const err = await joinRally($('#joinCode').value); b.disabled = false;
     $('#joinErr').textContent = err; if (err) return;
@@ -597,7 +639,7 @@ function init() {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
   }
 }
-window.Eventos = { esc, notifStatus, get state() { return R; }, raceElapsed, catchUp, pause, resume, startStage, arrancarEtapa, endStage, reroll, publish, parteText, stagePlan, nextEtapa, get API() { return API; }, fmtCode, pushActive, validState, ago };
+window.Eventos = { esc, notifStatus, get state() { return R; }, raceElapsed, catchUp, pause, resume, startStage, arrancarEtapa, endStage, reroll, publish, parteText, stagePlan, nextEtapa, get API() { return API; }, fmtCode, pushActive, validState, ago, get sounds() { return sounds.slice(); }, clearSounds() { sounds.length = 0; }, chime, alarm };
 init();
 
 // ---------- sin zoom (pellizco y doble toque) ----------
