@@ -2,24 +2,24 @@
 PWA (HTML/CSS/JS sin frameworks) que lee el Excel del rally (el mismo de WRS-Live), saca un **parte meteorológico** por etapa y, al pulsar «Comienzo etapa X», anuncia las **nevadas** (harina) de esa etapa con su intensidad: **baja, media o alta**.
 En vivo: https://blancolang-ai.github.io/eventos/ · Versión anterior (2.0.0, congelada): https://blancolang-ai.github.io/eventos/v2/
 
-Versión: 3.0.0 (versionado semántico; hasta la v13 se usaba un número entero).
+Versión: 3.0.1 (versionado semántico; hasta la v13 se usaba un número entero).
 
 ## Cómo funciona
 - **Cargar Excel** (.xlsx). Se lee en el navegador, sin librerías: un lector zip propio (`xlsx.js`) con `DecompressionStream('deflate-raw')` y, si no existe, un inflate propio. Se usa la pestaña anterior a «Plantilla», igual que WRS-Live. Se muestra «Pestaña: X · Rally: Y» y se puede elegir otra. **Solo se guardan el nombre del rally, las etapas, las secciones y los tramos.** Nunca se leen ni guardan los pilotos, los dorsales ni los tiempos. La estructura queda fija al cargar.
 - **Etapa = día** (viernes, sábado, domingo…), según la fecha del Excel. Agrupa sus secciones y tramos. Un rally de un solo día tiene 1 etapa.
 - **Parte**: un % de probabilidad de nieve por etapa, en múltiplos de 10 (10–90). Se puede volver a sortear hasta pulsar «Publicado». Después queda fijo, y para cambiarlo hay que empezar un «Nuevo rally» (con confirmación). Se puede copiar o compartir. Todo es determinista: semilla del rally + número de etapa, así que recargar o pulsar dos veces da lo mismo.
-- **Modelo (A)**, en `modelo.js`:
-  - Con probabilidad p (el % del parte), la etapa tiene nieve.
-  - Si nieva, el número de nevadas depende de la banda:
+- **Modelo**, en `modelo.js` (cuatro sorteos independientes por etapa; si el parte es 0 %, no nieva nunca):
+  - **Comienzo:** nieva al empezar con probabilidad fija `START_SNOW_P` (50 %), independientemente del % del parte (salvo 0 %). Si nieva, la intensidad (baja, media o alta) es 1/3 cada una.
+  - **Durante la etapa:** con probabilidad p (el % del parte) hay nieve durante la etapa, independiente de si empezó nevando. Si la hay, el número de nevadas depende de la banda (estas no se ponen en t=0: el comienzo es el sorteo anterior):
 
-    | Banda | Probabilidad | Nº de nevadas |
+    | Banda | Probabilidad | Nº de nevadas durante la etapa |
     |---|---|---|
     | baja | p < 40 | 1 (80 %), 2 (20 %) |
     | media | 40–59 | 1 / 2 / 3 (20 / 60 / 20 %) |
     | alta | ≥ 60 | 2 / 3 / 4 (25 / 50 / 25 %) |
 
-  - Un sorteo aparte (1/3) decide si nieva justo al comienzo. El resto de nevadas caen entre el 8 % y el 90 % de la duración, con al menos un 10 % de separación entre ellas.
-  - Cada nevada tiene su propia intensidad, independiente del número de nevadas: baja 45 %, media 35 %, alta 20 %. Por eso una etapa con poca probabilidad que empieza seca puede acabar con una nevada alta.
+    Caen entre el 8 % y el 90 % de la duración, con al menos un 10 % de separación entre ellas.
+  - Cada nevada de durante la etapa tiene su propia intensidad, también 1/3 cada una, independiente del número de nevadas. Por eso una etapa que empieza seca puede acabar con una nevada alta.
 - **Comienzo etapa X**: el botón es manual. Pide la duración (2 h por defecto, editable) y dice si nieva al comienzo y con qué intensidad. El reloj va por marcas de tiempo: la pausa lo congela, y al volver a la app se ponen al día los avisos pendientes. Solo se anuncia cuando empieza a nevar. Al terminar una etapa se pasa a la siguiente.
 - Estado en localStorage (`eventos.rally.v3`, validado al cargar). La 2.0 usa `eventos.race.v1`, así que las dos versiones no se pisan.
 
@@ -47,7 +47,7 @@ Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignor
 ## Copia de la 2.0.0 en `v2/`
 `v2/` es una copia estática del tag `v2.0.0`.
 - Tiene su propio service worker (ámbito `/eventos/v2/`, caché `eventos2-v2.0.0`) y su propio nombre de app («Eventos 2»).
-- El service worker de la raíz (`eventos-v3.0.0`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
+- El service worker de la raíz (`eventos-v3.0.1`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
 
 ## Desarrollo
 - Pruebas: `npm i && npx playwright install chromium webkit && npx playwright test`.
