@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="app-version" content="2.0.0">
+<meta name="app-version" content="3.0.0">
 <!-- Dirección del servidor de avisos (Cloudflare Worker). Vacía = sin avisos push ni rallies compartidos (todo local). -->
 <meta name="push-api" content="https://eventos-push.blancolang.workers.dev">
 <meta name="theme-color" content="#0f2233">
@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Eventos">
-<link rel="stylesheet" href="style.css?v=2.0.0">
+<link rel="stylesheet" href="style.css?v=3.0.0">
 </head>
 <body>
 <header>
@@ -25,60 +25,63 @@
     <path d="M0 90l40-28 30 18 45-34 50 40 40-22 45 26 60-30 50 20 40-12V90z" fill="#183a2c"/>
     <path d="M0 90q120-30 200-6t200-10V90z" fill="#e8f2f8"/>
   </svg>
-  <h1><img class="logo" src="assets/logo-cobreces.webp" alt="Slot Cóbreces - Eventos" width="720" height="366"></h1><div class="hbtns"><button id="setBtn" class="ghost" aria-label="Ajustes" title="Ajustes"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.3 7.3 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.3 7.3 0 0 0-1.7 1l-2.5-1-2 3.5L6.5 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.3 7.3 0 0 0 1.7 1L11 21h4l.4-2.7a7.3 7.3 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button><button id="helpBtn" class="ghost" aria-label="Ayuda" title="Ayuda"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8.5 8.5a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.2-1.5 2.3v.5M12 19v.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></header>
+  <h1><img class="logo" src="assets/logo-cobreces.webp" alt="Slot Cóbreces - Eventos" width="720" height="366"></h1><div class="hbtns"><button id="helpBtn" class="ghost" aria-label="Ayuda" title="Ayuda"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M8.5 8.5a3.5 3.5 0 1 1 5 3.2c-1 .5-1.5 1.2-1.5 2.3v.5M12 19v.01" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></header>
 
 <main>
 <section id="setup" class="screen">
-  <label for="hours">Duración estimada (máx. 48 h)</label>
-  <div class="row">
-    <input id="hours" type="number" min="0" max="48" step="1" pattern="[0-9]*" value="7" aria-label="Horas" inputmode="numeric"><span>h</span>
-    <input id="minutes" type="number" min="0" max="59" step="1" value="0" aria-label="Minutos" inputmode="numeric"><span>min</span>
-  </div>
-  <label id="lbl-tramos">Tramos simultáneos</label>
-  <div class="seg tramosel" data-name="tramos" role="group" aria-labelledby="lbl-tramos">
-    <button data-v="3" class="on">3</button><button data-v="4">4</button><button data-v="5">5</button>
-  </div>
-  <label id="lbl-type">Tipo de eventos</label>
-  <div class="seg" data-name="type" role="group" aria-labelledby="lbl-type">
-    <button data-v="clima">Climatología (nieve)</button><button data-v="pinchazos">Pinchazos</button><button data-v="ambos" class="on">Ambos</button>
-  </div>
-  <label id="lbl-freq">Frecuencia</label>
-  <div class="seg" data-name="freq" role="group" aria-labelledby="lbl-freq">
-    <button data-v="baja">Baja</button><button data-v="media" class="on">Media</button><button data-v="alta">Alta</button><button data-v="aleatoria">Aleatoria</button>
-  </div>
-  <p class="hint" id="freqHint" aria-live="polite"></p>
-  <label id="lbl-int">Intensidad</label>
-  <div class="seg" data-name="intensity" role="group" aria-labelledby="lbl-int">
-    <button data-v="suave">Suave</button><button data-v="moderada" class="on">Moderada</button><button data-v="intensa">Intensa</button><button data-v="aleatoria">Aleatoria</button>
-  </div>
+  <h2 class="ttl">Nuevo rally</h2>
+  <p class="hint">Carga el Excel del rally (el mismo de WRS-Live). Eventos lee solo cómo va el rally: días (etapas), secciones y tramos. Los pilotos y los tiempos no se leen ni se guardan.</p>
+  <label for="fileIn" id="fileBtn" class="btnlike primary big" role="button" tabindex="0">Cargar Excel del rally</label>
+  <input id="fileIn" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="vh">
+  <p id="loadErr" class="err" role="alert"></p>
+  <button id="joinBtn" class="secondary big hidden">Unirse a un rally con código</button>
   <p id="notifStatus" class="note hidden" role="status"></p>
   <label class="toggle hidden" id="pushRow"><input type="checkbox" id="pushToggle" checked> Avisos con pantalla bloqueada</label>
-  <p class="hint" id="pushHint">Los eventos llegan como notificación aunque el móvil esté bloqueado (tono normal de notificación; necesita internet al empezar, pausar y reanudar).</p>
-  <button id="startBtn" class="primary big">Comenzar rally</button>
-  <button id="joinBtn" class="secondary big hidden">Unirse a un rally con código</button>
+  <p class="hint" id="pushHint">Las nevadas llegan como notificación aunque el móvil esté bloqueado (tono normal de notificación; necesita internet al cargar el rally, empezar cada etapa, pausar y reanudar).</p>
 </section>
 
 <section id="race" class="screen hidden">
-  <p id="setLock" class="note hidden" role="status">Ajustes no disponible durante un rally: finalízalo para cambiar las frecuencias.</p>
-  <div class="racehead"><button id="raceClose" class="ghost" aria-label="Cerrar rally" title="Cerrar rally"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+  <div class="racehead"><h2 id="rallyName" class="rname"></h2><button id="raceClose" class="ghost" aria-label="Cerrar rally" title="Cerrar rally"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <div id="codeBox" class="codebox hidden"><div><span id="codeHost">Código del rally</span><span id="codeGuest" class="hidden">Siguiendo el rally</span> <b id="codeVal"></b></div>
     <button id="shareBtn" class="ghost">Compartir código</button></div>
-  <div class="timer">
-    <div class="tlabel">Restante</div>
-    <div id="remaining" class="tbig">00:00:00</div>
-    <div class="tlabel">Transcurrido <span id="elapsed">00:00:00</span></div>
-    <div id="pausedTag" class="paused hidden">EN PAUSA</div>
-  </div>
-  <p id="zeroNote" class="note hidden" role="status">Este rally ha salido con 0 eventos: no habrá nevadas ni pinchazos.</p>
-  <div id="current" class="current" role="status" aria-live="assertive" aria-atomic="true"><div class="cicon"></div><div class="ctext">Tramos despejados</div><div class="ctime"></div></div>
-  <div id="tramos" class="tramos"></div>
-  <div class="row btns">
-    <button id="pauseBtn" class="secondary">Pausa</button>
-    <button id="newBtn" class="secondary hidden">Nuevo rally</button>
-    <button id="endBtn" class="danger">Finalizar rally</button>
-  </div>
   <p id="syncNote" class="note hidden" role="status"></p>
-  <p id="pushOk" class="okbox hidden">🔔 Avisos con pantalla bloqueada activos: los eventos llegarán aunque el móvil esté bloqueado (con el tono normal de notificación). Con la app abierta suena además la alarma fuerte.</p>
+
+  <div id="stage" class="hidden">
+    <h3 id="stageTitle"></h3>
+    <div class="timer">
+      <div class="tlabel">Restante de la etapa</div>
+      <div id="remaining" class="tbig">00:00:00</div>
+      <div class="tlabel">Transcurrido <span id="elapsed">00:00:00</span></div>
+      <div id="pausedTag" class="paused hidden">EN PAUSA</div>
+    </div>
+    <p id="startRes" class="startres" role="status"></p>
+    <div id="current" class="current" role="status" aria-live="assertive" aria-atomic="true"><div class="cicon"></div><div class="ctext">No nieva</div><div class="ctime"></div></div>
+    <div class="row btns">
+      <button id="pauseBtn" class="secondary">Pausa</button>
+      <button id="endStageBtn" class="secondary">Finalizar etapa</button>
+    </div>
+  </div>
+  <button id="nextBtn" class="primary big hidden">Comienzo etapa 1</button>
+  <p id="allDone" class="okbox hidden">Todas las etapas terminadas. Pulsa «Nuevo rally» para cargar otro Excel.</p>
+
+  <section class="card" aria-labelledby="lbl-parte">
+    <div class="cardhead"><h3 id="lbl-parte">Parte meteorológico</h3><span id="parteTag" class="tag"></span></div>
+    <ol id="parte" class="parte"></ol>
+    <p id="parteHint" class="hint"></p>
+    <div class="grid2">
+      <button id="rerollBtn" class="secondary">Otro parte</button>
+      <button id="publishBtn" class="secondary">Marcar como publicado</button>
+      <button id="copyBtn" class="secondary">Copiar parte</button>
+      <button id="shareParteBtn" class="secondary hidden">Compartir parte</button>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="lbl-etapas">
+    <h3 id="lbl-etapas">Etapas</h3>
+    <ol id="etapas" class="etapas"></ol>
+  </section>
+
+  <p id="pushOk" class="okbox hidden">🔔 Avisos con pantalla bloqueada activos: las nevadas llegarán aunque el móvil esté bloqueado (con el tono normal de notificación). Con la app abierta suena además la alarma fuerte.</p>
   <p id="bgWarn" class="note">⚠️ Con el móvil bloqueado o la app en segundo plano, las alertas no llegan a tiempo: aparecen al volver a la app. Mantén la app abierta y activa «Mantener pantalla encendida».</p>
   <p id="notifStatusRace" class="note hidden" role="status"></p>
   <label class="toggle"><input type="checkbox" id="wakeToggle"> Mantener pantalla encendida</label>
@@ -86,19 +89,23 @@
   <button id="notifBtn" class="ghost hidden">Activar notificaciones</button>
   <h3 id="lbl-hist">Historial</h3>
   <ol id="history" class="history" aria-labelledby="lbl-hist"></ol>
+  <button id="newBtn" class="danger big">Nuevo rally</button>
 </section>
 </main>
 
 <footer><img src="assets/logo-wrslot.webp" alt="WRSlot Cantabria" class="wrslot" width="480" height="107"></footer>
 <dialog id="help" aria-labelledby="helpTitle">
   <div class="sethead"><span class="sp"></span><h2 id="helpTitle">Ayuda</h2><button id="helpClose" class="ghost" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-  <p>Eventos simula un rally: durante el rally lanza al azar eventos en los tramos: nevadas (suave, moderada o intensa; la nieve es harina en pista) y pinchazos («Pinchazo lento» o «Reventón»). Cada evento cae en un tramo al azar y solo se anuncia: no tiene duración ni aviso de fin. Con intensidad suave predominan los pinchazos lentos; con intensa, los reventones.</p>
-  <p><b>Frecuencia</b> (número total de eventos en todo el rally, elegido al azar al empezar; se reparten a lo largo de la duración, nunca justo al principio ni al final; los rangos se cambian en ⚙ Ajustes):<br>
-  <span id="freqHelp"></span></p>
-  <p><b>Pausa</b> congela el tiempo y los eventos (ideal para comer). El rally se guarda: si recargas la página, continúa donde estaba.</p>
-  <p>Cada evento muestra una notificación (si están permitidas), suena una alarma fuerte y el móvil vibra (en Android; iPhone no permite vibrar desde la web). Al pulsar «Comenzar rally» suena una vez para activar el audio. Activa «Mantener pantalla encendida» para que la pantalla no se apague. Si la app estaba en segundo plano, al volver se muestran los eventos pendientes.</p>
+  <p><b>1. Cargar el Excel.</b> Pulsa «Cargar Excel del rally» y elige el mismo Excel de WRS-Live. Se usa la pestaña anterior a «Plantilla» (puedes elegir otra). Eventos solo lee el nombre del rally, los días, las secciones y los tramos: los pilotos y los tiempos no se leen ni se guardan. Cada día del Excel es una <b>etapa</b>.</p>
+  <p><b>2. Parte meteorológico.</b> Al cargar el Excel se sortea la probabilidad de nieve de cada etapa (del 10 % al 90 %). Puedes pedir «Otro parte» hasta pulsar «Marcar como publicado»; desde entonces queda fijo (también se fija al empezar la primera etapa). «Copiar parte» prepara el texto para redes y foros.</p>
+  <p><b>3. Comienzo de etapa.</b> Pulsa «Comienzo etapa X» e indica la duración (2 h por defecto). La app dice si nieva al empezar (y con qué intensidad) o si no nieva. Durante la etapa pueden caer nevadas según el parte: si la etapa tiene nieve, con probabilidad baja suele nevar 1 vez, con media unas 2 y con alta unas 3. Una etapa con poca probabilidad que empieza seca también puede tener una nevada fuerte más tarde. Solo se anuncia cuándo empieza cada nevada.</p>
+  <p><b>Intensidad</b> (baja, media o alta): indica cuánta harina se echa en pista. Es independiente del número de nevadas.</p>
+  <p>El resultado de cada etapa queda fijado por el rally: recargar la página o pulsar dos veces da siempre lo mismo.</p>
+  <p><b>Pausa</b> congela el tiempo de la etapa y las nevadas (ideal para comer). <b>Finalizar etapa</b> la termina antes de tiempo. <b>Nuevo rally</b> borra este rally (parte y etapas) para cargar otro Excel.</p>
+  <p>Cada nevada muestra una notificación (si están permitidas), suena una alarma fuerte y el móvil vibra (en Android; iPhone no permite vibrar desde la web). Activa «Mantener pantalla encendida» para que la pantalla no se apague.</p>
   <p class="note">⚠️ Con el móvil bloqueado durante mucho tiempo, el navegador puede suspender la app y las alertas pueden no llegar a tiempo. Se muestran al volver a abrir la app.</p>
-  <p><b>Avisos con pantalla bloqueada y rallies compartidos</b>: al empezar, el rally se envía a un pequeño servidor que manda cada evento como notificación aunque el móvil esté bloqueado o la app cerrada (en iPhone, con la app añadida a la pantalla de inicio; suena el tono normal de notificación). Se muestra un código de 6 caracteres: en otros móviles u ordenadores pulsa «Unirse a un rally con código» para ver el mismo rally. Solo el dispositivo que lo creó puede pausar o finalizar. Hace falta internet al empezar, pausar y reanudar; sin conexión, la app sigue funcionando con la alarma local. No se guardan nombres ni datos personales y todo se borra al terminar el rally (o a las 24 h).</p>
+  <p><b>Varios móviles</b>: al cargar el rally se muestra un código de 6 caracteres. En otros móviles u ordenadores pulsa «Unirse a un rally con código» para ver el mismo parte y las mismas nevadas, con avisos aunque el móvil esté bloqueado (en iPhone, con la app añadida a la pantalla de inicio). Solo el dispositivo que cargó el Excel cambia el parte, empieza etapas, pausa o borra el rally. Al servidor solo van el nombre del rally, las etapas, secciones y tramos, el parte y las nevadas; nunca pilotos ni tiempos. Se borra con «Nuevo rally» o 7 días después de la última actividad.</p>
+  <p class="hint">¿Un rally empezado con la versión anterior? Sigue disponible en <a href="v2/">la versión 2.0</a>.</p>
   <form method="dialog"><button class="primary">Entendido</button></form>
 </dialog>
 <dialog id="join" class="settings" aria-labelledby="joinTitle">
@@ -106,21 +113,35 @@
   <form id="joinForm">
     <label for="joinCode">Código del rally (6 caracteres)</label>
     <input id="joinCode" class="codein" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="7" placeholder="ABC-123" enterkeyhint="go">
-    <p class="hint">Verás el mismo rally (tiempo y eventos) y recibirás los avisos a la vez. Solo el dispositivo que lo creó puede pausarlo o finalizarlo.</p>
+    <p class="hint">Verás el mismo parte y las mismas nevadas, y recibirás los avisos a la vez. Solo el dispositivo que cargó el Excel puede controlar el rally.</p>
     <p id="joinErr" class="err" role="alert"></p>
     <div class="setactions"><button type="button" id="joinCancel">Cancelar</button><button id="joinGo" class="primary">Unirse</button></div>
   </form>
 </dialog>
-<dialog id="settings" class="settings" aria-labelledby="setTitle">
-  <div class="sethead"><button id="setBack" class="ghost" aria-label="Atrás"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button><h2 id="setTitle">Ajustes</h2><button id="setClose" class="ghost" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-  <h3>Frecuencia: nº de eventos en todo el rally</h3>
-  <div class="setrow"><span>Baja</span><label>mín <input id="set-baja-min" type="number" min="0" max="99" step="1" inputmode="numeric"></label><label>máx <input id="set-baja-max" type="number" min="0" max="99" step="1" inputmode="numeric"></label></div><div class="setrow"><span>Media</span><label>mín <input id="set-media-min" type="number" min="0" max="99" step="1" inputmode="numeric"></label><label>máx <input id="set-media-max" type="number" min="0" max="99" step="1" inputmode="numeric"></label></div><div class="setrow"><span>Alta</span><label>mín <input id="set-alta-min" type="number" min="0" max="99" step="1" inputmode="numeric"></label><label>máx <input id="set-alta-max" type="number" min="0" max="99" step="1" inputmode="numeric"></label></div>
-  <p class="hint">«Aleatoria» va del mínimo de Baja al máximo de Alta. Números enteros ≥ 0; el mínimo no puede superar al máximo.</p>
-  <p id="setErr" class="err" role="alert"></p>
-  <p class="hint">Además, Baja ≤ Media ≤ Alta tanto en mínimos como en máximos.</p>
-  <button id="setReset" class="linkbtn">Restaurar valores por defecto (pulsa Guardar para aplicar)</button>
-  <div class="setactions"><button id="setCancel">Cancelar</button><button id="setSave" class="primary">Guardar</button></div>
+<dialog id="load" class="settings" aria-labelledby="loadTitle">
+  <div class="sethead"><span class="sp"></span><h2 id="loadTitle">Rally del Excel</h2><button id="loadClose" class="ghost" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+  <p id="loadInfo" class="info"></p>
+  <label for="sheetSel">Pestaña</label>
+  <select id="sheetSel"></select>
+  <p id="loadWarn" class="note hidden" role="status"></p>
+  <p id="sheetErr" class="err" role="alert"></p>
+  <ol id="loadPrev" class="etapas"></ol>
+  <div class="setactions"><button type="button" id="loadCancel">Cancelar</button><button id="loadGo" class="primary">Usar este rally</button></div>
 </dialog>
-<script src="app.js?v=2.0.0"></script>
+<dialog id="startDlg" class="settings" aria-labelledby="startTitle">
+  <div class="sethead"><span class="sp"></span><h2 id="startTitle">Comienzo etapa</h2><button id="startClose" class="ghost" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+  <p id="startInfo" class="info"></p>
+  <label for="hours">Duración de la etapa (máx. 48 h)</label>
+  <div class="row">
+    <input id="hours" type="number" min="0" max="48" step="1" pattern="[0-9]*" value="2" aria-label="Horas" inputmode="numeric"><span>h</span>
+    <input id="minutes" type="number" min="0" max="59" step="1" value="0" aria-label="Minutos" inputmode="numeric"><span>min</span>
+  </div>
+  <p id="startLock" class="note hidden">El parte quedará publicado y ya no se podrá cambiar.</p>
+  <p id="startErr" class="err" role="alert"></p>
+  <div class="setactions"><button type="button" id="startCancel">Cancelar</button><button id="startGo" class="primary">Comenzar</button></div>
+</dialog>
+<script src="xlsx.js?v=3.0.0"></script>
+<script src="modelo.js?v=3.0.0"></script>
+<script src="app.js?v=3.0.0"></script>
 </body>
 </html>

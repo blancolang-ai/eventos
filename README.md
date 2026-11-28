@@ -1,27 +1,61 @@
-# Slot Cóbreces - Eventos · Simulador de rally para Scalextric
-PWA (HTML/CSS/JS sin frameworks) que lanza eventos aleatorios en 3, 4 o 5 tramos simultáneos: nevadas (harina) suave/moderada/intensa y pinchazos («Pinchazo lento» o «Reventón», ponderados por intensidad: lento 80 % suave, 55 % moderada, 25 % intensa, 50 % aleatoria). Los eventos solo se anuncian, sin duración.
-En vivo: https://blancolang-ai.github.io/eventos/
+# Slot Cóbreces - Eventos · Simulador de nieve para rallies de Scalextric
+PWA (HTML/CSS/JS sin frameworks) que lee el Excel del rally (el mismo de WRS-Live), saca un **parte meteorológico** por etapa y, al pulsar «Comienzo etapa X», anuncia las **nevadas** (harina) de esa etapa con su intensidad: **baja, media o alta**.
+En vivo: https://blancolang-ai.github.io/eventos/ · Versión anterior (2.0.0, congelada): https://blancolang-ai.github.io/eventos/v2/
 
-## Frecuencia (nº total de eventos en todo el rally)
-Al empezar se sortea el número total de eventos (extremos incluidos) y se reparten al azar a lo largo de la duración, nunca justo al principio ni al final:
+Versión: 3.0.0 (versionado semántico; hasta la v13 se usaba un número entero).
 
-| Frecuencia | Eventos en el rally (por defecto) |
+## Cómo funciona
+- **Cargar Excel** (.xlsx). Se lee en el navegador, sin librerías: un lector zip propio (`xlsx.js`) con `DecompressionStream('deflate-raw')` y, si no existe, un inflate propio. Se usa la pestaña anterior a «Plantilla», igual que WRS-Live. Se muestra «Pestaña: X · Rally: Y» y se puede elegir otra. **Solo se guardan el nombre del rally, las etapas, las secciones y los tramos.** Nunca se leen ni guardan los pilotos, los dorsales ni los tiempos. La estructura queda fija al cargar.
+- **Etapa = día** (viernes, sábado, domingo…), según la fecha del Excel. Agrupa sus secciones y tramos. Un rally de un solo día tiene 1 etapa.
+- **Parte**: un % de probabilidad de nieve por etapa, en múltiplos de 10 (10–90). Se puede volver a sortear hasta pulsar «Publicado». Después queda fijo, y para cambiarlo hay que empezar un «Nuevo rally» (con confirmación). Se puede copiar o compartir. Todo es determinista: semilla del rally + número de etapa, así que recargar o pulsar dos veces da lo mismo.
+- **Modelo (A)**, en `modelo.js`:
+  - Con probabilidad p (el % del parte), la etapa tiene nieve.
+  - Si nieva, el número de nevadas depende de la banda:
+
+    | Banda | Probabilidad | Nº de nevadas |
+    |---|---|---|
+    | baja | p < 40 | 1 (80 %), 2 (20 %) |
+    | media | 40–59 | 1 / 2 / 3 (20 / 60 / 20 %) |
+    | alta | ≥ 60 | 2 / 3 / 4 (25 / 50 / 25 %) |
+
+  - Un sorteo aparte (1/3) decide si nieva justo al comienzo. El resto de nevadas caen entre el 8 % y el 90 % de la duración, con al menos un 10 % de separación entre ellas.
+  - Cada nevada tiene su propia intensidad, independiente del número de nevadas: baja 45 %, media 35 %, alta 20 %. Por eso una etapa con poca probabilidad que empieza seca puede acabar con una nevada alta.
+- **Comienzo etapa X**: el botón es manual. Pide la duración (2 h por defecto, editable) y dice si nieva al comienzo y con qué intensidad. El reloj va por marcas de tiempo: la pausa lo congela, y al volver a la app se ponen al día los avisos pendientes. Solo se anuncia cuando empieza a nevar. Al terminar una etapa se pasa a la siguiente.
+- Estado en localStorage (`eventos.rally.v3`, validado al cargar). La 2.0 usa `eventos.race.v1`, así que las dos versiones no se pisan.
+
+## Varios móviles y avisos push
+El servidor está en `server/`: un Cloudflare Worker con un Durable Object por rally, alarmas y Web Push (RFC 8291 + VAPID con WebCrypto, sin dependencias). La app usa el servidor indicado en `<meta name="push-api">`; si está vacío, todo funciona en local.
+
+**Endpoints**
+
+| Método y ruta | Uso |
 |---|---|
-| Baja | 0–2 |
-| Media | 1–3 |
-| Alta | 2–4 |
-| Aleatoria | del mínimo de Baja al máximo de Alta (0–4) |
+| `GET /vapid` | Clave pública VAPID |
+| `POST /rally` | Crear rally. 3.0: `{v:3, rally, parte, publicado, sub?, etapa?}`; 2.0: `{durationMs, cfg, events}` |
+| `GET /rally/:código` | En 3.0 devuelve el parte, la etapa en marcha y las etapas hechas |
+| `POST /rally/:código/{join,leave}` | Unirse a un rally o dejarlo |
+| `POST /rally/:código/{pause,resume,finish}` | Pausar, reanudar o finalizar (solo el creador) |
+| `POST /rally/:código/{parte,etapa,fin-etapa}` | Solo 3.0 y solo el creador, con su token |
 
-Los rangos se editan en ⚙ Ajustes, solo sin rally en marcha (enteros 0–99, mín ≤ máx y Baja ≤ Media ≤ Alta en mínimos y máximos). Si sale 0, la app lo indica. Cada evento indica su tramo. La intensidad (Suave/Moderada/Intensa/Aleatoria) es un ajuste aparte. Los tiempos se calculan con marcas de tiempo, la pausa los congela y el estado se guarda en localStorage (se valida al cargar). Duración máxima 48 h 00 min, en horas y minutos enteros. Al terminar, «Nuevo rally» vuelve a la configuración.
+- El servidor guarda únicamente la estructura pública (`nombre`, `etapas`, `secciones`, `tramos {id, nombre, ps}`).
+- Un rally 3.0 se borra al finalizar o 7 días después de la última actividad. Uno 2.0 se borra a las 24 h, como antes.
+- Como máximo, 10 dispositivos con avisos por rally.
+- Un móvil 2.0 no puede unirse a un código 3.0: recibe «No existe». Un móvil 3.0 con un código 2.0 recibe el aviso de abrir la versión 2.0.
 
-Versión: 2.0.0 (versionado semántico; hasta la v13 se usaba un número entero).
+Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignora. La clave privada solo va como secreto de Cloudflare (`wrangler secret put VAPID_PRIVATE`), nunca al repositorio.
+
+## Copia de la 2.0.0 en `v2/`
+`v2/` es una copia estática del tag `v2.0.0`.
+- Tiene su propio service worker (ámbito `/eventos/v2/`, caché `eventos2-v2.0.0`) y su propio nombre de app («Eventos 2»).
+- El service worker de la raíz (`eventos-v3.0.0`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
 
 ## Desarrollo
-`npm i && npx playwright install chromium webkit && npx playwright test` (Chromium Pixel 7, WebKit iPhone 13 y WebKit escritorio; servidor propio en el puerto 4317, nunca reutiliza uno existente). Contra la web publicada: `EVENTOS_URL=https://blancolang-ai.github.io/eventos/ npx playwright test`.
-Desplegar: `./deploy.sh [patch|minor|major]` (por defecto `patch`; comprueba rama `main` y árbol limpio, comprueba que el puerto de pruebas esté libre, ejecuta las pruebas, sube la versión semántica en `sw.js`/`index.html`/`README.md` y hace commit solo de esos archivos y push).
-
-## 2.0.0: avisos push y rallies compartidos
-Servidor en `server/` (Cloudflare Worker + un Durable Object por rally con alarmas; Web Push RFC 8291 + VAPID con WebCrypto, sin dependencias). Endpoints: `GET /vapid`, `POST /rally` (crear), `GET /rally/:código`, `POST /rally/:código/{join,leave,pause,resume,finish}`. Solo el creador (con su token) pausa/reanuda/finaliza. Todo se borra al finalizar, 10 min después del final o a las 24 h. Máx. 10 dispositivos con avisos por rally (límite de CPU del plan gratuito).
-La app usa el servidor indicado en `<meta name="push-api">`; vacío = todo local como en 1.x.
-Pruebas del servidor: `cd server && npm i && npm test` (necesita Node ≥ 22). Las pruebas de Playwright de 2.0 arrancan `wrangler dev` en local (puerto 8795).
-Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars` (ignorado por git). La privada solo va como secreto de Cloudflare (`wrangler secret put VAPID_PRIVATE`), nunca al repositorio.
+- Pruebas: `npm i && npx playwright install chromium webkit && npx playwright test`.
+  - Proyectos: Chromium Pixel 7, WebKit iPhone 13 y WebKit escritorio.
+  - Usa un servidor propio en el puerto 4317 y `wrangler dev` en el 8795.
+- Las pruebas usan solo Excel sintéticos, generados en `tests/fixtures/`.
+  - `tests/xlsx.spec.js` compara el lector de estructura con el `parser.js` de WRS-Live (copia en `tests/fixtures/wrs-parser.js`).
+  - `tests/modelo.spec.js` hace Monte Carlo con semilla.
+- Contra la web publicada: `EVENTOS_URL=https://blancolang-ai.github.io/eventos/ npx playwright test`.
+- Pruebas del servidor: `cd server && npm i && npm test` (Node ≥ 22).
+- Desplegar: `./deploy.sh [patch|minor|major]`.

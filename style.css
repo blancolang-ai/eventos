@@ -50,11 +50,6 @@ h3{margin:20px 0 8px;text-transform:uppercase;font-size:.95rem;color:var(--mut)}
 dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:16px;max-width:520px}
 dialog::backdrop{background:#000c}
 .note{background:#3a2e08;border-left:4px solid var(--warn);padding:8px 10px;border-radius:6px}
-.tramosel button{font-size:2rem;font-weight:800;padding:16px}
-.tramos{display:grid;gap:6px;margin-bottom:14px}
-.tramo{background:linear-gradient(#1b3b57,#14402f);border:1px solid var(--line);border-radius:12px;padding:8px 4px;text-align:center;display:flex;flex-direction:column;gap:2px;min-width:0;color:var(--ice)}
-.tramo b{color:var(--snow)}.tramo .ti{font-size:1.8rem}.tramo small{font-size:.72rem;line-height:1.2;color:var(--txt)}
-.tramo time{color:var(--mut);font-size:.7rem}.tramo.new{border-color:var(--warn);box-shadow:0 0 0 2px var(--warn) inset}
 header{align-items:center;min-height:0;padding:14px 16px 34px}
 h1{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
 .logo{display:block;height:auto;width:min(62vw,280px);filter:drop-shadow(0 3px 8px #0008);transition:width .3s}
@@ -79,10 +74,6 @@ body[data-screen=race] .logo{width:min(40%,170px)}
 .settings{width:min(520px,calc(100vw - 24px));padding:16px 18px;background:linear-gradient(170deg,#1b3b57,#16304a 40%,#123049);box-sizing:border-box}
 .sethead{display:flex;align-items:center;gap:8px;margin:-4px 0 4px}.sethead h2{flex:1;margin:0;text-align:center;color:var(--snow)}
 .sethead button{width:44px;height:44px;padding:0;font-size:1.2rem}
-.setrow{display:grid;grid-template-columns:70px 1fr 1fr;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
-.setrow>span{font-weight:800;color:var(--ice);text-transform:uppercase;letter-spacing:.05em}
-.setrow label{margin:0;display:flex;align-items:center;gap:6px;text-transform:none;font-size:.9rem}
-.setrow input{width:100%;min-width:0;box-sizing:border-box;padding:10px;font-size:1.15rem}
 .err{color:var(--alert);font-weight:700;min-height:1.2em;margin:8px 0}
 .linkbtn{background:none;border:none;color:var(--ice);text-decoration:underline;padding:6px 0}
 .setactions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
@@ -92,10 +83,6 @@ button:focus-visible{outline:3px solid var(--ice);outline-offset:2px}
 button:disabled{opacity:.5;cursor:default}
 .seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:6px}
 .seg button{min-width:0;padding:10px 4px;min-height:48px}
-.seg[data-name=freq],.seg[data-name=intensity]{grid-template-columns:repeat(4,minmax(0,1fr))}
-@media (max-width:440px){.seg[data-name=freq],.seg[data-name=intensity]{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.seg[data-name=type] button{font-size:.95rem}
-.tramosel button{padding:12px 4px;line-height:1}
 /* letter-spacing deja un hueco tras la última letra: lo compensamos con text-indent del mismo valor */
 .big{text-indent:.05em}
 .paused{text-indent:.2em}
@@ -103,7 +90,6 @@ button:disabled{opacity:.5;cursor:default}
 .hbtns .ghost{width:44px;height:44px;padding:0;font-size:1.25rem;font-weight:700;line-height:1}
 .sethead button{line-height:1}
 .linkbtn{min-height:44px;padding:6px 0;justify-content:flex-start}
-#setReset{display:flex;margin:0 auto}
 .setactions button{width:100%}
 body{min-height:100dvh}
 .primary,.danger{background:#c4301b;border-color:#c4301b}
@@ -114,7 +100,7 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto;width:min(520px,calc(100vw -
 .racehead button{width:44px;height:44px;padding:0}
 .sethead .sp{width:44px}
 #help .sethead button{width:44px;height:44px;padding:0;font-size:1.2rem}
-#notifStatus,#notifStatusRace,#bgWarn,#zeroNote{margin:12px 0;font-size:.9rem}
+#notifStatus,#notifStatusRace,#bgWarn{margin:12px 0;font-size:.9rem}
 header{padding-top:max(16px,env(safe-area-inset-top))}
 .hbtns{top:max(12px,env(safe-area-inset-top))}
 /* 2.0.0: código de rally y avisos push */
@@ -127,3 +113,41 @@ header{padding-top:max(16px,env(safe-area-inset-top))}
 #joinBtn{margin-top:10px}
 .codein{width:100%;font-size:1.6rem;text-align:center;letter-spacing:.15em;text-transform:uppercase;box-sizing:border-box}
 #pushHint{margin-top:4px}
+/* 3.0.0: rally del Excel, parte y etapas */
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0);pointer-events:none}
+.btnlike{display:flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;border-radius:10px;border:1px solid var(--line);color:var(--txt);cursor:pointer;min-height:44px;line-height:1.2;-webkit-tap-highlight-color:transparent}
+label.btnlike{margin:24px 0 0}
+.btnlike:focus-visible{outline:3px solid var(--ice);outline-offset:2px}
+.ttl{color:var(--snow);text-align:center}
+.racehead{align-items:center;gap:10px}
+.rname{flex:1;min-width:0;margin:0;font-size:1.15rem;color:var(--snow);overflow-wrap:anywhere}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:16px 0}
+.card h3{margin:0 0 8px}
+.cardhead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.cardhead h3{margin:0}
+.tag{font-size:.8rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;padding:4px 8px;border-radius:999px;background:#3a2e08;color:var(--warn)}
+.tag[data-pub="1"]{background:#123a26;color:#7fe0ad}
+.parte{list-style:none;margin:0;padding:0}
+.parte li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.parte li:last-child{border-bottom:0}
+.parte b{font-size:1.6rem;color:var(--snow);font-variant-numeric:tabular-nums;white-space:nowrap}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.grid2 button{width:100%;padding:10px 6px}
+.etapas{list-style:none;margin:0;padding:0}
+.etapas .et{border-bottom:1px solid var(--line)}.etapas .et:last-child{border-bottom:0}
+.etapas summary{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;padding:10px 0;cursor:pointer;list-style:none}
+.etapas summary::-webkit-details-marker{display:none}
+.etapas summary::before{content:"▸";color:var(--ice);margin-right:6px}
+.etapas details[open] summary::before{content:"▾"}
+.etapas .en{flex:1;font-weight:700;color:var(--snow)}.etapas .es{color:var(--mut);font-size:.85rem}
+.etapas .st-en-curso .es{color:var(--warn);font-weight:700}.etapas .st-terminada .en{color:var(--mut)}
+.secs{margin:0 0 10px;padding-left:18px;font-size:.9rem;color:var(--txt)}.secs li{margin:4px 0}
+.startres{margin:12px 0 0;padding:10px 12px;border-radius:10px;text-align:center;font-weight:800;background:#14324a;color:var(--snow)}
+.startres[data-nieve="1"]{background:#21486a;color:#fff;border:2px solid var(--ice)}
+#stageTitle{text-align:center;color:var(--snow);font-size:1.05rem}
+.info{font-weight:700;color:var(--snow);overflow-wrap:anywhere}
+select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:10px}
+#load .etapas{margin-top:12px}
+.history .empty{color:var(--mut);justify-content:center}
+#newBtn{margin-top:28px}
+#nextBtn{margin-top:16px}
+@media (max-width:360px){.grid2{grid-template-columns:1fr}}

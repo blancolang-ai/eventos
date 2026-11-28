@@ -1,0 +1,187 @@
+// 3.0.0: varios móviles (código de rally) y avisos push contra el servidor local (wrangler dev). Excel y datos sintéticos.
+const { test, expect } = require('@playwright/test');
+const { prep, loadRally, startStage, SEEDS, M } = require('./fixtures/ui.js');
+const API = `http://127.0.0.1:${+process.env.EVENTOS_API_PORT || 8795}`;
+test.skip(!!process.env.EVENTOS_URL, 'necesita el servidor local');
+const codeRe = /^[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$/;
+async function host(page, seed = SEEDS.inicio2) {
+  await prep(page, { seed, api: API, poll: 1000 }); await page.goto('/');
+  await loadRally(page);
+  await expect(page.locator('#codeVal')).toHaveText(codeRe, { timeout: 15000 });
+  return (await page.locator('#codeVal').textContent()).replace('-', '');
+}
+async function guest(browser, ti, code) {
+  const ctx = await browser.newContext(ti.project.use); const g = await ctx.newPage(); await prep(g, { api: API, poll: 1000 });
+  await g.goto('/'); await g.click('#joinBtn');
+  await expect(g.locator('#join .sethead button[aria-label="Cerrar"]')).toBeVisible();
+  await g.fill('#joinCode', code.toLowerCase()); await expect(g.locator('#joinCode')).toHaveValue(code.slice(0, 3) + '-' + code.slice(3));
+  await g.click('#joinGo'); await expect(g.locator('#race')).toBeVisible();
+  return { ctx, g };
+}
+const secs = async p => { const [h, m, s] = (await p.locator('#remaining').textContent()).split(':').map(Number); return h * 3600 + m * 60 + s; };
+
+test('crear: código; al servidor solo va la estructura pública y el parte (sin pilotos); el token solo en este móvil', async ({ page, request }) => {
+  const code = await host(page);
+  const st = await (await request.get(`${API}/rally/${code}`)).json(), R = await page.evaluate(() => window.Eventos.state);
+  expect(st.v).toBe(3); expect(st.parte).toEqual(R.parte); expect(st.publicado).toBe(false); expect(st.run).toBeNull();
+  expect(st.rally.nombre).toBe('Rally Sintético'); expect(st.rally.etapas.map(e => e.corto)).toEqual(['Domingo', 'Lunes', 'Martes']);
+  const raw = JSON.stringify(st);
+  for (const s of ['Ana Sintética', 'Bea Inventada', 'Ciro Ficticio', 'Coche X', 'dorsal', 'token', 'seed']) expect(raw).not.toContain(s);
+  expect(await page.evaluate(() => localStorage.getItem('eventos.rally.v3'))).toContain('"token"');
+  expect((await request.post(`${API}/rally/${code}/parte`, { data: { token: 'nope', parte: [10, 10, 10] } })).status()).toBe(403);
+  page.on('dialog', d => d.accept()); await page.click('#newBtn');
+  await expect.poll(async () => (await request.get(`${API}/rally/${code}`)).status()).toBe(404); // «Nuevo rally» lo borra del servidor
+});
+
+test('varios móviles: mismo parte (también al cambiarlo y publicarlo), misma etapa y nevadas, pausa y fin sincronizados', async ({ page, browser, request }, ti) => {
+  const code = await host(page);
+  const { ctx, g } = await guest(browser, ti, code);
+  await expect(g.locator('#codeGuest')).toBeVisible();
+  for (const s of ['#rerollBtn', '#publishBtn', '#nextBtn']) await expect(g.locator(s)).toBeHidden();
+  await expect(g.locator('#newBtn')).toHaveText('Salir del rally');
+  const parte = async p => (await p.locator('#parte li b').allTextContents()).join('|');
+  expect(await parte(g)).toBe(await parte(page));
+  // el organizador pide otro parte → el invitado lo ve
+  const p0 = await parte(page); let p1 = p0;
+  for (let i = 0; i < 8 && p1 === p0; i++) { await page.click('#rerollBtn'); p1 = await parte(page); }
+  expect(p1).not.toBe(p0);
+  await expect.poll(() => parte(g), { timeout: 8000 }).toBe(p1);
+  page.once('dialog', d => d.accept()); await page.click('#publishBtn');
+  await expect(g.locator('#parteTag')).toHaveText('Publicado', { timeout: 8000 });
+  // comienzo de etapa: el invitado ve el mismo resultado y las mismas nevadas
+  await startStage(page, { h: 0, m: 2 });
+  const R = await page.evaluate(() => window.Eventos.state), plan = R.run.plan;
+  await expect(g.locator('#startRes')).toHaveText(await page.locator('#startRes').textContent(), { timeout: 8000 });
+  const st = await (await request.get(`${API}/rally/${code}`)).json();
+  expect(st.run.events.map(e => [e.id, e.at, e.text])).toEqual(plan.map(e => [e.id, e.at, e.text]));
+  expect(Math.abs(await secs(g) - await secs(page))).toBeLessThanOrEqual(2);
+  if (plan[1]) await expect(g.locator('#current .ctext')).toHaveText(plan[1].label, { timeout: 30000 });
+  // pausa del organizador → el invitado la ve
+  await page.click('#pauseBtn');
+  await expect(g.locator('#pausedTag')).toBeVisible({ timeout: 5000 });
+  const a = await secs(g); await g.waitForTimeout(2200); expect(await secs(g)).toBe(a);
+  await page.click('#pauseBtn');
+  await expect(g.locator('#pausedTag')).toBeHidden({ timeout: 5000 });
+  // finalizar etapa → el invitado lo ve
+  page.once('dialog', d => d.accept()); await page.click('#endStageBtn');
+  await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 5000 });
+  // nuevo rally → el invitado se entera
+  page.once('dialog', d => d.accept()); await page.click('#newBtn');
+  await expect(g.locator('#syncNote')).toHaveText('El organizador ha borrado el rally.', { timeout: 5000 });
+  await g.click('#newBtn'); await expect(g.locator('#setup')).toBeVisible();
+  await ctx.close();
+});
+
+test('código de un rally de la versión 2.0: aviso claro para abrir /v2/; código erróneo o inexistente', async ({ page, request }) => {
+  const r = await (await request.post(`${API}/rally`, { data: { durationMs: 60e3, cfg: { tramos: 3 }, events: [] } })).json();
+  await prep(page, { api: API }); await page.goto('/'); await page.click('#joinBtn');
+  await page.fill('#joinCode', r.code); await page.click('#joinGo');
+  await expect(page.locator('#joinErr')).toContainText('versión anterior'); await expect(page.locator('#joinErr')).toContainText('/eventos/v2/');
+  await page.fill('#joinCode', 'O0I1'); await page.click('#joinGo'); await expect(page.locator('#joinErr')).toContainText('6 letras');
+  await page.fill('#joinCode', 'ZZZZZZ'); await page.click('#joinGo'); await expect(page.locator('#joinErr')).toContainText('No existe');
+  await page.click('#joinClose'); await expect(page.locator('#join')).toBeHidden(); await expect(page.locator('#setup')).toBeVisible();
+  await request.post(`${API}/rally/${r.code}/finish`, { data: { token: r.token } });
+});
+
+test('sin conexión al cargar y al empezar la etapa: funciona en local; al volver internet se crea el código con la etapa en curso', async ({ page, context, request }) => {
+  await prep(page, { seed: SEEDS.inicio2, api: API }); await page.goto('/'); await context.setOffline(true);
+  await loadRally(page);
+  await expect(page.locator('#syncNote')).toContainText('Sin conexión con el servidor', { timeout: 15000 });
+  await expect(page.locator('#codeBox')).toBeHidden();
+  await startStage(page, { h: 0, m: 30 });
+  await expect(page.locator('#startRes')).toContainText('NIEVA'); // la alarma local sigue funcionando
+  await context.setOffline(false); await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(page.locator('#codeVal')).toHaveText(codeRe, { timeout: 15000 });
+  await expect(page.locator('#syncNote')).toBeHidden();
+  const code = (await page.locator('#codeVal').textContent()).replace('-', '');
+  const st = await (await request.get(`${API}/rally/${code}`)).json();
+  expect(st.run.n).toBe(1); expect(st.publicado).toBe(true);
+  expect(st.run.events.length).toBe((await page.evaluate(() => window.Eventos.state.run.plan.length)));
+});
+
+test('pausa sin conexión: se aplica ya y se envía al volver internet', async ({ page, context, request }) => {
+  const code = await host(page, SEEDS.seco);
+  await startStage(page, { h: 0, m: 30 });
+  await expect.poll(async () => (await (await request.get(`${API}/rally/${code}`)).json()).run?.n, { timeout: 10000 }).toBe(1);
+  await context.setOffline(true);
+  await page.click('#pauseBtn'); await expect(page.locator('#pausedTag')).toBeVisible();
+  await expect(page.locator('#syncNote')).toContainText('se enviarán al recuperar internet', { timeout: 15000 });
+  expect((await (await request.get(`${API}/rally/${code}`)).json()).run.pausedAt).toBeNull();
+  await context.setOffline(false); await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect.poll(async () => (await (await request.get(`${API}/rally/${code}`)).json()).run.pausedAt, { timeout: 10000 }).not.toBeNull();
+  await expect(page.locator('#syncNote')).toBeHidden();
+});
+
+test('sin duplicados: si el aviso push ya mostró la nevada, la app no lanza otra notificación', async ({ page }) => {
+  await page.addInitScript(() => { if (!('Notification' in window)) window.Notification = function () {}; Object.defineProperty(Notification, 'permission', { configurable: true, get: () => 'granted' }); Notification.requestPermission = async () => 'granted'; });
+  await page.addInitScript(() => { window.__shown = []; navigator.serviceWorker.ready.then(reg => {
+    if (reg.pushManager) reg.pushManager.getSubscription = async () => null, reg.pushManager.subscribe = async () => { throw new Error('sin push en pruebas'); };
+    reg.getNotifications = async o => window.__pushed && o && o.tag === window.__pushed ? [{ tag: o.tag }] : [];
+    reg.showNotification = async (t, o) => { window.__shown.push(o.tag); }; }); });
+  const code = await host(page, SEEDS.inicio2);
+  await page.evaluate(c => { window.__pushed = 'ev-' + c + '-s1e1'; }, code); // la nevada del comienzo ya llegó por push
+  await startStage(page, { h: 0, m: 2 });
+  const plan = await page.evaluate(() => window.Eventos.state.run.plan);
+  await expect(page.locator('#history li')).toHaveCount(2, { timeout: 30000 });
+  await expect.poll(() => page.evaluate(() => window.__shown)).toEqual(['ev-' + code + '-' + plan[1].id]);
+});
+
+test('service worker: muestra el push con la etiqueta de la app, avisa a la app abierta y no vuelve a sonar si ya estaba', async () => {
+  const vm = require('vm'), fs = require('fs'), path = require('path');
+  const run = async ({ visible, prev, data }) => {
+    const h = {}, shown = [], msgs = [];
+    const self = { addEventListener: (t, f) => { h[t] = f; }, registration: { scope: 'https://x/eventos/', getNotifications: async () => prev ? [{}] : [], showNotification: async (t, o) => shown.push({ t, ...o }) },
+      clients: { matchAll: async () => visible === null ? [] : [{ visibilityState: visible ? 'visible' : 'hidden', postMessage: m => msgs.push(m) }] } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), { self, caches: {}, location: { origin: 'x', href: 'https://x/eventos/sw.js' }, Request: class {}, fetch: () => {}, URL });
+    let p; h.push({ data: { json: () => data || ({ code: 'ABCDEF', ids: ['s2e1', 's2e2'], kind: 'clima', title: 'Etapa 2 (Lunes): Nevada alta', at: 65000, etapa: 2 }) }, waitUntil: x => { p = x; } });
+    await p; return { shown, msgs };
+  };
+  const closed = await run({ visible: null, prev: false });
+  expect(closed.shown).toHaveLength(1);
+  expect(closed.shown[0]).toMatchObject({ t: '❄ Etapa 2 (Lunes): Nevada alta', tag: 'ev-ABCDEF-s2e2', body: 'Etapa 2 · 00:01:05', silent: false, renotify: true });
+  const open = await run({ visible: true, prev: false });
+  expect(open.msgs).toEqual([{ type: 'push', ids: ['s2e1', 's2e2'], code: 'ABCDEF' }]);
+  expect(open.shown[0]).toMatchObject({ tag: 'ev-ABCDEF-s2e2', silent: true });
+  const again = await run({ visible: false, prev: true });
+  expect(again.shown[0]).toMatchObject({ silent: true, renotify: false });
+  const old = await run({ visible: null, prev: false, data: { code: 'ABCDEF', ids: ['e1'], kind: 'clima', title: 'Tramo 2: Nevada intensa', at: 65000 } }); // aviso de un rally 2.0
+  expect(old.shown[0]).toMatchObject({ body: 'Tiempo de rally 00:01:05' });
+});
+
+test('el push real llega al service worker y la app abierta reacciona (CDP)', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'CDP solo en Chromium');
+  await prep(page, { api: API }); await page.goto('/'); await page.evaluate(() => navigator.serviceWorker.ready);
+  const cdp = await context.newCDPSession(page);
+  const regId = new Promise(r => cdp.on('ServiceWorker.workerRegistrationUpdated', e => { const x = e.registrations.find(r => !r.isDeleted); if (x) r(x.registrationId); }));
+  await cdp.send('ServiceWorker.enable');
+  await page.evaluate(() => { window.__msgs = []; navigator.serviceWorker.addEventListener('message', e => window.__msgs.push(e.data)); });
+  await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(page.url()).origin, registrationId: await regId, data: JSON.stringify({ code: 'ABCDEF', ids: ['s1e1'], kind: 'clima', title: 'x', at: 0, etapa: 1 }) });
+  await expect.poll(() => page.evaluate(() => window.__msgs)).toEqual([{ type: 'push', ids: ['s1e1'], code: 'ABCDEF' }]);
+});
+
+test('interruptor «Avisos con pantalla bloqueada»: activado por defecto y se recuerda', async ({ page }) => {
+  await prep(page, { api: API }); await page.goto('/');
+  await expect(page.locator('#pushToggle')).toBeChecked();
+  await page.locator('#pushToggle').uncheck();
+  await page.reload(); await expect(page.locator('#pushToggle')).not.toBeChecked();
+});
+
+test('pantalla del rally con código: sin desbordamiento horizontal y botones visibles', async ({ page }) => {
+  await host(page, SEEDS.seco); await startStage(page, { h: 0, m: 30 });
+  const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  expect(o).toBeLessThanOrEqual(0);
+  for (const s of ['#codeBox', '#shareBtn', '#pauseBtn', '#endStageBtn', '#raceClose', '#newBtn']) await expect(page.locator(s)).toBeVisible();
+  page.on('dialog', d => d.accept()); await page.click('#newBtn');
+});
+
+test('meta push-api apunta al servidor desplegado', async ({ page }) => {
+  await page.goto('/');
+  expect(await page.locator('meta[name=push-api]').getAttribute('content')).toBe('https://eventos-push.blancolang.workers.dev');
+});
+
+test('sin servidor configurado: todo en local (sin código ni botón de unirse)', async ({ page }) => {
+  await prep(page); await page.goto('/');
+  await expect(page.locator('#joinBtn')).toBeHidden(); await expect(page.locator('#pushRow')).toBeHidden();
+  await loadRally(page); await expect(page.locator('#codeBox')).toBeHidden(); await expect(page.locator('#syncNote')).toBeHidden();
+  expect(await page.evaluate(() => window.Eventos.state.sync)).toBeNull();
+});

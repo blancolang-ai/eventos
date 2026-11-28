@@ -1,107 +1,117 @@
 'use strict';
-// ===== Configuración =====
+// Eventos 3.0: rally cargado del Excel de WRS-Live, parte meteorológico por etapa (día) y nevadas al azar en cada etapa.
 const MIN = 60000;
-const MAX_MS = 48 * 60 * MIN; // duración máxima: exactamente 48:00
-// Frecuencia = nº TOTAL de eventos en todo el rally, elegido al azar al empezar (ambos extremos incluidos).
-// Los rangos se pueden cambiar en Ajustes (localStorage); «aleatoria» va del mínimo de Baja al máximo de Alta.
-const FREQ_DEFAULT = { baja: [0, 2], media: [1, 3], alta: [2, 4] };
-const FREQ_STORE = 'eventos.freq.v1';
-const LEVELS = ['baja', 'media', 'alta'];
-function validFreq(f) {
-  return !!f && LEVELS.every(k => Array.isArray(f[k]) && f[k].length === 2 && f[k].every(n => Number.isInteger(n) && n >= 0 && n <= 99) && f[k][0] <= f[k][1])
-    && f.baja[0] <= f.media[0] && f.media[0] <= f.alta[0] && f.baja[1] <= f.media[1] && f.media[1] <= f.alta[1];
-}
-let FREQ = (() => { try { const f = JSON.parse(localStorage.getItem(FREQ_STORE)); if (validFreq(f)) return f; } catch {} return structuredClone(FREQ_DEFAULT); })();
-const freqRange = f => f === 'aleatoria' ? [FREQ.baja[0], FREQ.alta[1]] : (FREQ[f] || FREQ.media);
+const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
+const DEF_MS = 2 * 60 * MIN;    // duración por defecto de una etapa: 2 h
+const STORE = 'eventos.rally.v3'; // (la versión 2.0 en /v2/ usa eventos.race.v1: no se toca)
+const M = window.EventosModelo, X = window.EventosXlsx;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const STORE = 'eventos.race.v1';
-const SNOW = { suave: 'Nevada suave', moderada: 'Nevada moderada', intensa: 'Nevada intensa' }; // nieve = harina en pista
-const SLOW_P = { suave: 0.8, moderada: 0.55, intensa: 0.25, aleatoria: 0.5 }; // prob. de «Pinchazo lento» frente a «Reventón»
-const pick = (a, r = Math.random) => a[Math.floor(r() * a.length)];
-// Calendario de eventos: N al azar según la frecuencia; la duración se divide en N+1 segmentos
-// y cada evento cae con jitter (±40 % de segmento) alrededor de su marca, sin tocar ni el inicio ni el final.
-function schedule(freq, durationMs, r = Math.random) {
-  const [a, b] = freqRange(freq), lo = Math.min(a, b), hi = Math.max(a, b);
-  const n = lo + Math.floor(r() * (hi - lo + 1)), seg = durationMs / (n + 1);
-  return Array.from({ length: n }, (_, i) => Math.round(seg * (i + 1 + (r() - 0.5) * 0.8)));
-}
-// Los eventos no tienen duración: solo se anuncian.
-function makeEvent(cfg, r = Math.random) {
-  const nt = [3, 4, 5].includes(cfg.tramos) ? cfg.tramos : 3;
-  const tramo = 1 + Math.min(nt - 1, Math.floor(r() * nt)); // siempre un tramo válido
-  const kind = cfg.type === 'ambos' ? (r() < 0.6 ? 'clima' : 'pinchazos') : cfg.type;
-  let ev;
-  if (kind === 'pinchazos') {
-    const slow = r() < SLOW_P[cfg.intensity];
-    ev = { kind, icon: slow ? 'slow' : 'blowout', label: slow ? 'Pinchazo lento' : 'Reventón' };
-  } else {
-    const lvl = cfg.intensity === 'aleatoria' ? pick(Object.keys(SNOW), r) : cfg.intensity;
-    ev = { kind, icon: 'snow', label: SNOW[lvl], level: lvl };
-  }
-  return { ...ev, tramo, text: `Tramo ${tramo}: ${ev.label}` };
-}
+const NIVEL = { baja: 'baja', media: 'media', alta: 'alta' };
 
 // ===== Iconos SVG =====
 const SVG = p => `<svg viewBox="0 0 48 48" class="ico" aria-hidden="true">${p}</svg>`;
 const FLAKE = '<g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path d="M24 4v40M6.7 14l34.6 20M6.7 34l34.6-20"/><path d="M18 7l6 5 6-5M18 41l6-5 6 5M5 21l8 0-3-7M43 27l-8 0 3 7M5 27l8 0-3 7M43 21l-8 0 3-7"/></g>';
-const TYRE = '<circle cx="24" cy="24" r="18" fill="none" stroke="currentColor" stroke-width="6"/><circle cx="24" cy="24" r="6" fill="currentColor"/>';
 const ICONS = {
   snow: SVG(FLAKE),
-  slow: SVG(TYRE + '<path d="M34 36q6 4 10 2" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/>'),
-  blowout: SVG(TYRE + '<path d="M38 6l3 7 6-2-4 6 5 4-7 1 1 7-5-5" fill="#ff5a3c"/>'),
   road: SVG('<path d="M2 38l14-22 8 10 8-14 14 26z" fill="currentColor" opacity=".35"/><path d="M14 46c6-8 22-6 18-16s-12-6-6-14" stroke="currentColor" stroke-width="4" fill="none" stroke-dasharray="4 4" stroke-linecap="round"/>'),
   finish: SVG('<path d="M4 40l14-24 8 11 7-11 11 24z" fill="currentColor"/><path d="M14 23l4-7 4 6M29 18l4-2 3 6" fill="#fff"/>')
 };
 const ic = k => ICONS[k] || ICONS.road; // solo iconos conocidos (los datos guardados no se insertan como HTML)
 
-// ===== Estado (basado en marcas de tiempo) =====
-let S = null;
-const save = () => S ? localStorage.setItem(STORE, JSON.stringify(S)) : localStorage.removeItem(STORE);
+// ===== Estado =====
+// R = { v:3, seed, rally:{ nombre, hoja, etapas:[{ n, corto, largo, secciones:[{ nombre, tramos:[{ id, nombre, ps }] }] }] },
+//       parte:[%…], publicado, run:{ n, startTs, durationMs, pausedTotal, pausedAt, plan, events, finished, inicio } | null,
+//       done:[{ n, durationMs, events, inicio }], sync }
+let R = null;
+const save = () => R ? localStorage.setItem(STORE, JSON.stringify(R)) : localStorage.removeItem(STORE);
+const isEv = e => e && typeof e === 'object' && typeof e.id === 'string' && Number.isFinite(e.at) && e.at >= 0 && typeof e.text === 'string' && typeof e.label === 'string';
+function validRally(x) {
+  return !!x && typeof x.nombre === 'string' && Array.isArray(x.etapas) && x.etapas.length >= 1 && x.etapas.length <= 10
+    && x.etapas.every(e => e && typeof e.corto === 'string' && typeof e.largo === 'string' && Array.isArray(e.secciones)
+      && e.secciones.every(s => s && typeof s.nombre === 'string' && Array.isArray(s.tramos) && s.tramos.every(t => t && typeof t.id === 'string' && typeof t.nombre === 'string')));
+}
+function validRun(r, n) {
+  return r && Number.isInteger(r.n) && r.n >= 1 && r.n <= n && [r.startTs, r.durationMs, r.pausedTotal].every(Number.isFinite) && r.durationMs > 0 && r.durationMs <= MAX_MS
+    && r.pausedTotal >= 0 && (r.pausedAt == null || Number.isFinite(r.pausedAt)) && Array.isArray(r.plan) && r.plan.every(isEv) && Array.isArray(r.events) && r.events.every(isEv);
+}
 function validState(s) {
-  const nt = s && s.cfg && s.cfg.tramos;
-  return !!s && typeof s === 'object' && s.cfg && typeof s.cfg === 'object' && [3, 4, 5].includes(nt)
-    && [s.startTs, s.durationMs, s.pausedTotal].every(Number.isFinite) && s.durationMs > 0 && s.durationMs <= MAX_MS && s.pausedTotal >= 0
-    && (s.pausedAt == null || Number.isFinite(s.pausedAt))
-    && Array.isArray(s.events) && s.events.every(e => e && typeof e === 'object' && Number.isFinite(e.at) && e.at >= 0
-      && Number.isInteger(e.tramo) && e.tramo >= 1 && e.tramo <= nt && typeof e.text === 'string' && typeof e.label === 'string')
-    && (s.schedule == null || (Array.isArray(s.schedule) && s.schedule.every(Number.isFinite)))
-    && (s.plan == null || (Array.isArray(s.plan) && s.plan.every(e => e && typeof e.id === 'string' && Number.isFinite(e.at) && e.at >= 0
-      && Number.isInteger(e.tramo) && e.tramo >= 1 && e.tramo <= nt && typeof e.text === 'string' && typeof e.label === 'string')))
+  if (!s || typeof s !== 'object' || s.v !== 3 || !validRally(s.rally)) return false;
+  const n = s.rally.etapas.length;
+  return Array.isArray(s.parte) && s.parte.length === n && s.parte.every(p => Number.isInteger(p) && p >= 0 && p <= 100)
+    && (s.seed == null || Number.isInteger(s.seed)) && (s.run == null || validRun(s.run, n))
+    && Array.isArray(s.done) && s.done.every(d => d && Number.isInteger(d.n) && Array.isArray(d.events) && d.events.every(isEv))
     && (s.sync == null || (typeof s.sync === 'object' && ['host', 'guest'].includes(s.sync.role)));
 }
 const load = () => { try { const s = JSON.parse(localStorage.getItem(STORE)); return validState(s) ? s : null; } catch { return null; } };
-function raceElapsed(now = Date.now()) {
-  if (!S) return 0;
-  return now - S.startTs - S.pausedTotal - (S.pausedAt ? now - S.pausedAt : 0);
-}
-function startRace(cfg, now = Date.now()) {
-  const times = (window.__EVENTOS_TEST_TIMES || schedule)(cfg.freq, cfg.durationMs);
-  // 2.0.0: el contenido de cada evento se decide al empezar (para poder enviarlo al servidor de avisos)
-  const plan = times.map((at, i) => ({ id: 'e' + (i + 1), ...makeEvent(cfg), at }));
-  S = { cfg, startTs: now, durationMs: cfg.durationMs, pausedTotal: 0, pausedAt: null, events: [],
-        schedule: times, plan, finished: false, sync: { role: 'host', status: 'pending' } };
+const etapaOf = n => R.rally.etapas[n - 1];
+const etapaName = n => `Etapa ${n} · ${etapaOf(n).corto}`;
+function elapsedOf(run, now = Date.now()) { return run ? now - run.startTs - run.pausedTotal - (run.pausedAt ? now - run.pausedAt : 0) : 0; }
+const raceElapsed = (now = Date.now()) => elapsedOf(R && R.run, now);
+const isDone = n => !!R && (R.done.some(d => d.n === n) || (R.run && R.run.n === n && R.run.finished));
+const nextEtapa = () => { if (!R) return null; for (let n = 1; n <= R.rally.etapas.length; n++) if (!isDone(n) && !(R.run && R.run.n === n)) return n; return null; };
+const isHost = () => !!R && (!R.sync || R.sync.role === 'host');
+const isGuest = () => !!(R && R.sync && R.sync.role === 'guest');
+
+// Nuevo rally a partir de la estructura del Excel (solo datos públicos).
+function newRally(est, seed = M.nuevaSemilla()) {
+  const rally = { nombre: est.rally, hoja: est.hoja, etapas: est.etapas.map((e, i) => ({ n: i + 1, corto: e.corto, largo: e.largo,
+    secciones: e.secciones.map(s => ({ nombre: s.nombre, tramos: s.tramos.map(t => ({ id: t.id, nombre: t.nombre, ps: !!t.ps })) })) })) };
+  R = { v: 3, seed, rally, parte: M.parte(seed, rally.etapas.length), publicado: false, run: null, done: [], sync: { role: 'host', status: 'pending' } };
   save();
 }
-function pause(now = Date.now()) { if (S && !S.pausedAt) { S.pausedAt = now; save(); } }
-function resume(now = Date.now()) { if (S && S.pausedAt) { S.pausedTotal += now - S.pausedAt; S.pausedAt = null; save(); } }
-// Dispara todos los eventos vencidos (incluye los ocurridos con la app oculta).
+function reroll() {
+  if (!isHost() || R.publicado) return;
+  R.seed = M.nuevaSemilla(); R.parte = M.parte(R.seed, R.rally.etapas.length); save();
+  queue('parte', { parte: R.parte, publicado: false });
+}
+function publish() {
+  if (!isHost() || R.publicado) return;
+  R.publicado = true; save(); queue('parte', { parte: R.parte, publicado: true });
+}
+// Plan de la etapa n: determinista (semilla del rally + nº de etapa). La duración solo escala los momentos.
+function stagePlan(n, durationMs) {
+  const res = M.etapa(R.seed, n, R.parte[n - 1]), e = etapaOf(n);
+  const plan = res.nevadas.map((x, i) => ({ id: `s${n}e${i + 1}`, at: Math.round(x.f * durationMs), level: x.nivel, label: 'Nevada ' + NIVEL[x.nivel], icon: 'snow', kind: 'clima', etapa: n,
+    text: `Etapa ${n} (${e.corto}): Nevada ${NIVEL[x.nivel]}` + (x.f === 0 ? ' al comienzo' : '') }));
+  return { plan, inicio: res.inicio };
+}
+function archiveRun() { if (R && R.run) { const r = R.run; R.done.push({ n: r.n, durationMs: r.durationMs, events: r.events, inicio: r.inicio }); R.run = null; } }
+function startStage(n, durationMs, now = Date.now()) {
+  if (!isHost() || R.seed == null) return false;
+  if (R.run && R.run.n === n) return false; // doble toque: ya empezada
+  if (R.run && !R.run.finished) return false;
+  if (isDone(n)) return false;
+  archiveRun();
+  const { plan, inicio } = stagePlan(n, durationMs);
+  R.publicado = true;
+  R.run = { n, startTs: now, durationMs, pausedTotal: 0, pausedAt: null, plan, events: [], finished: false, inicio };
+  save();
+  queue('etapa', { n, durationMs, events: plan });
+  return true;
+}
+function endStage() {
+  if (!isHost() || !R.run || R.run.finished) return;
+  const n = R.run.n; R.run.finished = true; R.run.pausedAt = null; save(); if (wakeLock) setWake(false); $('#wakeToggle').checked = false;
+  queue('fin-etapa', { n });
+}
+function pause(now = Date.now()) { const r = R && R.run; if (r && !r.pausedAt && !r.finished) { r.pausedAt = now; save(); } }
+function resume(now = Date.now()) { const r = R && R.run; if (r && r.pausedAt) { r.pausedTotal += now - r.pausedAt; r.pausedAt = null; save(); } }
+// Dispara las nevadas vencidas de la etapa en curso (también las ocurridas con la app oculta).
 function catchUp(now = Date.now()) {
-  if (!S || S.finished) return [];
-  const el = raceElapsed(now), fired = [];
-  if (!S.schedule) S.schedule = schedule(S.cfg.freq, S.durationMs); // rally guardado por una versión anterior
-  // el calendario manda: si no coincide con el plan (estado antiguo o editado), se rehace el contenido de los eventos aún no ocurridos
-  if (S.plan && !S.sync?.code && (S.plan.length !== S.schedule.length || S.plan.some((e, i) => e.at !== S.schedule[i])))
-    S.plan = S.schedule.map((at, i) => i < S.events.length ? { ...S.events[i], id: S.events[i].id || 'e' + (i + 1) } : { id: 'e' + (i + 1), ...makeEvent(S.cfg), at });
-  if (S.plan) { // 2.0.0: eventos precalculados (con id para no repetir aviso local + push)
-    while (S.events.length < S.plan.length && S.plan[S.events.length].at <= el) { const ev = { ...S.plan[S.events.length] }; S.events.push(ev); fired.push(ev); }
-  } else while (S.events.length < S.schedule.length && S.schedule[S.events.length] <= el) {
-    const at = S.schedule[S.events.length];
-    const ev = { ...makeEvent(S.cfg), at }; // 'at' = tiempo de carrera
-    S.events.push(ev); fired.push(ev);
-  }
-  if (el >= S.durationMs) { S.finished = true; if (wakeLock) setWake(false); $('#wakeToggle').checked = false; }
-  if (fired.length || S.finished) save();
+  const run = R && R.run; if (!run || run.finished) return [];
+  const el = elapsedOf(run, now), fired = [];
+  while (run.events.length < run.plan.length && run.plan[run.events.length].at <= el) { const ev = { ...run.plan[run.events.length] }; run.events.push(ev); fired.push(ev); }
+  if (el >= run.durationMs) { run.finished = true; if (wakeLock) setWake(false); $('#wakeToggle').checked = false; }
+  if (fired.length || run.finished) save();
   return fired;
+}
+// Texto del parte para redes y foros (solo el % de cada etapa).
+function parteText() {
+  const lines = R.rally.etapas.map((e, i) => {
+    const ids = e.secciones.flatMap(s => s.tramos.map(t => t.id)), tr = ids.length ? ` · ${ids[0]}${ids.length > 1 ? '–' + ids.at(-1) : ''}` : '';
+    return `Etapa ${i + 1} (${e.largo}${tr}): ${R.parte[i]} % de probabilidad de nieve`;
+  });
+  return `❄️ Parte meteorológico · ${R.rally.nombre}\n` + lines.join('\n');
 }
 
 // ===== Alertas =====
@@ -120,13 +130,13 @@ function alarm() {
   } catch (e) { /* sin audio */ }
 }
 // Misma etiqueta que el aviso push (sw.js) para que nunca salgan dos notificaciones del mismo evento.
-const evTag = ev => ev.id && S && S.sync && S.sync.code ? 'ev-' + S.sync.code + '-' + ev.id : 'eventos-' + (S ? S.startTs : 0) + '-' + ev.at + '-' + (ev.n || 1);
+const evTag = ev => R && R.sync && R.sync.code ? 'ev-' + R.sync.code + '-' + ev.id : 'eventos-' + (R && R.run ? R.run.startTs : 0) + '-' + ev.id;
 async function notify(ev) {
   if (!('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker) return;
   try {
     const reg = await navigator.serviceWorker.ready, tag = evTag(ev);
-    if (ev.id && reg.getNotifications && (await reg.getNotifications({ tag })).length) return; // ya avisado por push
-    await reg.showNotification((ev.kind === 'pinchazos' ? '🛞 ' : ev.kind === 'clima' ? '❄ ' : '⚠ ') + ev.text, { body: 'Tiempo de rally ' + fmt(ev.at), icon: 'icons/icon-192.png',
+    if (reg.getNotifications && (await reg.getNotifications({ tag })).length) return; // ya avisado por push
+    await reg.showNotification('❄ ' + ev.text, { body: `Etapa ${ev.etapa} · ${fmt(ev.at)}`, icon: 'icons/icon-192.png',
       badge: 'icons/icon-192.png', tag, renotify: true, requireInteraction: true, vibrate: [400, 150, 400, 150, 800] });
   } catch (e) { /* ignore */ }
 }
@@ -134,7 +144,7 @@ function alertEvents(evs) {
   if (!evs.length) return;
   alarm();
   if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 800]);
-  notify(evs.length > 1 ? { text: evs.length + ' eventos: ' + evs.map(e => e.text).join(', '), at: evs.at(-1).at, n: evs.length, id: evs.at(-1).id } : evs[0]);
+  notify(evs.length > 1 ? { ...evs.at(-1), text: evs.length + ' nevadas: ' + evs.map(e => e.label).join(', ') } : evs[0]);
   const c = $('#current'); c.classList.remove('alert'); void c.offsetWidth; c.classList.add('alert');
 }
 async function setWake(on) {
@@ -144,25 +154,22 @@ async function setWake(on) {
   } catch (e) { $('#wakeToggle').checked = false; }
 }
 
-// ===== 2.0.0: avisos push y rally compartido (servidor Cloudflare) =====
-// Dirección del servidor: <meta name="push-api"> (vacía = sin servidor, todo local como en 1.x). Las pruebas la cambian con localStorage.
+// ===== Varios móviles: código de rally y avisos push (servidor Cloudflare) =====
 const API_LS = localStorage.getItem('eventos.api');
 const API = (API_LS === 'off' ? '' : (API_LS || (document.querySelector('meta[name=push-api]') || {}).content || '')).replace(/\/$/, '');
-const PUSH_STORE = 'eventos.push.v1', FIN_STORE = 'eventos.finish.v1';
-const pushOn = () => localStorage.getItem(PUSH_STORE) !== '0'; // «Avisos con pantalla bloqueada»: activado por defecto
+const PUSH_STORE = 'eventos.push.v1', FIN_STORE = 'eventos.finish.v3';
+const pushOn = () => localStorage.getItem(PUSH_STORE) !== '0';
 const fmtCode = c => c ? c.slice(0, 3) + '-' + c.slice(3) : '';
 async function api(path, body, timeout = 8000) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), t0 = Date.now();
   try {
     const r = await fetch(API + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal, keepalive: path.endsWith('/finish') } : { signal: ctl.signal, cache: 'no-store' });
     const j = await r.json().catch(() => ({}));
-    if (Number.isFinite(j.serverNow)) j.off = j.serverNow - (t0 + Date.now()) / 2; // diferencia de reloj servidor − este dispositivo
+    if (Number.isFinite(j.serverNow)) j.off = j.serverNow - (t0 + Date.now()) / 2; // reloj del servidor − este dispositivo
     return { status: r.status, j };
   } catch { return { status: 0, j: {} }; } finally { clearTimeout(t); }
 }
 const urlB64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
-// Suscripción push de este dispositivo (null si no hay permiso, interruptor apagado o el navegador no lo admite).
-// Nunca bloquea el rally: si el navegador tarda en suscribirse, se sigue sin push (con alarma local).
 const getSub = () => Promise.race([getSub0(), new Promise(r => setTimeout(() => r(null), 8000))]);
 async function getSub0() {
   if (!API || !pushOn() || !('Notification' in window) || Notification.permission !== 'granted' || !navigator.serviceWorker || !('PushManager' in window)) return null;
@@ -176,46 +183,44 @@ async function getSub0() {
     return sub.toJSON();
   } catch { return null; }
 }
-// Copia el estado del servidor (reloj del servidor → reloj de este dispositivo).
-function adopt(st) {
-  const off = st.off || 0, sy = S.sync;
-  sy.off = off; S.startTs = st.startTs - off; S.pausedTotal = st.pausedTotal; S.pausedAt = st.pausedAt == null ? null : st.pausedAt - off;
-}
+const rallyPub = () => ({ nombre: R.rally.nombre, etapas: R.rally.etapas.map(e => ({ corto: e.corto, largo: e.largo, secciones: e.secciones })) });
 async function hostCreate() {
-  if (!S || !S.sync || S.sync.role !== 'host' || S.sync.code || S.finished || !API || hostCreate.busy) return;
+  if (!R || !R.sync || R.sync.role !== 'host' || R.sync.code || !API || hostCreate.busy) return;
   hostCreate.busy = true;
   try {
-    const sub = await getSub();
-    const { status, j } = await api('/rally', { durationMs: S.durationMs, elapsedMs: raceElapsed(), cfg: S.cfg, events: S.plan, sub });
-    if (!S || !S.sync || S.sync.role !== 'host' || S.sync.code) return;
+    const sub = await getSub(), run = R.run;
+    const body = { v: 3, rally: rallyPub(), parte: R.parte, publicado: R.publicado, sub };
+    if (run && !run.finished) body.etapa = { n: run.n, durationMs: run.durationMs, events: run.plan, elapsedMs: raceElapsed() };
+    const { status, j } = await api('/rally', body);
+    if (!R || !R.sync || R.sync.role !== 'host' || R.sync.code) return;
     if (status === 200 && j.code) {
-      const paused = S.pausedAt; S.sync = { role: 'host', code: j.code, token: j.token, off: j.off, pending: [], status: 'ok', subOk: !!sub };
-      // conservar el tiempo local (el servidor empezó al recibir la petición) y comunicar una pausa hecha mientras tanto
-      if (paused) S.sync.pending.push({ act: 'pause', at: Date.now() + j.off });
+      const paused = run && run.pausedAt && !run.finished;
+      R.sync = { role: 'host', code: j.code, token: j.token, off: j.off, pending: [], status: 'ok', subOk: !!sub };
+      if (paused) R.sync.pending.push({ act: 'pause', at: Date.now() + j.off });
+      if (run && run.finished && !R.done.length) { /* etapa ya terminada antes de tener código: nada que avisar */ }
       save(); flush();
-    } else { S.sync.status = 'local'; save(); }
+    } else { R.sync.status = 'local'; save(); }
   } finally { hostCreate.busy = false; render(); }
 }
-// Pausa / reanudar / finalizar del creador: se aplican al momento y se envían en orden (con reintento si no hay conexión).
-function queue(act) {
-  if (!S || !S.sync || S.sync.role !== 'host') return;
-  if (!S.sync.code) return hostCreate(); // aún sin código: se enviará el estado al crearlo
-  S.sync.pending = (S.sync.pending || []).concat({ act, at: Date.now() + (S.sync.off || 0) }); save(); flush();
+// Cambios del creador: se aplican al momento y se envían en orden (con reintento si no hay conexión).
+function queue(act, data = {}) {
+  if (!R || !R.sync || R.sync.role !== 'host') return;
+  if (!R.sync.code) return hostCreate(); // aún sin código: el estado actual se envía al crearlo
+  R.sync.pending = (R.sync.pending || []).concat({ act, data, at: Date.now() + (R.sync.off || 0) }); save(); flush();
 }
 async function flush() {
-  const sy = S && S.sync; if (!sy || !sy.code || flush.busy || !(sy.pending || []).length) return;
+  const sy = R && R.sync; if (!sy || !sy.code || flush.busy || !(sy.pending || []).length) return;
   flush.busy = true;
   try {
-    while (S && S.sync === sy && sy.pending.length) {
-      const op = sy.pending[0], { status, j } = await api(`/rally/${sy.code}/${op.act}`, { token: sy.token, at: op.at });
-      if (status === 200) { sy.pending.shift(); sy.status = 'ok'; if (S.sync === sy && !sy.pending.length) adopt(j); }
+    while (R && R.sync === sy && sy.pending.length) {
+      const op = sy.pending[0], { status, j } = await api(`/rally/${sy.code}/${op.act}`, { ...(op.data || {}), token: sy.token, at: op.at });
+      if (status === 200 || status === 400 || status === 409) { sy.pending.shift(); sy.status = 'ok'; if (Number.isFinite(j.off)) sy.off = j.off; }
       else if (status === 404 || status === 403) { sy.pending = []; sy.status = 'local'; } // caducado en el servidor: seguir solo en local
       else { sy.status = 'offline'; break; }
       save();
     }
   } finally { flush.busy = false; render(); }
 }
-// Finalizar: se borra en el servidor. Si no hay conexión, se recuerda y se reintenta al volver.
 function finishRemote(sy) {
   if (!sy || !API) return;
   if (sy.role === 'guest') { getSub().then(sub => sub && api(`/rally/${sy.code}/leave`, { sub })); return; }
@@ -228,113 +233,87 @@ async function retryFinish() {
   const { status } = await api(`/rally/${f.code}/finish`, { token: f.token });
   if (status === 200 || status === 404 || status === 403) localStorage.removeItem(FIN_STORE);
 }
-// Invitado: unirse con el código (solo ver; no puede pausar ni finalizar).
+// Invitado: copia el estado del servidor (reloj del servidor → reloj de este dispositivo).
+function adoptGuest(j, first) {
+  const off = j.off || 0, sy = R.sync; sy.off = off;
+  R.rally = validRally(j.rally) ? { ...j.rally, etapas: j.rally.etapas.map((e, i) => ({ ...e, n: i + 1 })) } : R.rally;
+  R.parte = Array.isArray(j.parte) ? j.parte : R.parte; R.publicado = !!j.publicado;
+  R.done = (j.done || []).map(d => ({ n: d.n, durationMs: d.durationMs, events: d.events || [], inicio: ((d.events || [])[0] || {}).at === 0 ? d.events[0].level : null }));
+  const jr = j.run;
+  if (!jr) { R.run = null; return; }
+  const clock = { startTs: jr.startTs - off, pausedTotal: jr.pausedTotal, pausedAt: jr.pausedAt == null ? null : jr.pausedAt - off };
+  if (R.run && R.run.n === jr.n) { Object.assign(R.run, clock); return; }
+  const plan = jr.events || [];
+  R.run = { n: jr.n, durationMs: jr.durationMs, ...clock, plan, events: [], finished: false, inicio: plan[0] && plan[0].at === 0 ? plan[0].level : null };
+  // lo que pasó antes (al unirse, o hace más de 1 min) va al historial sin alarma
+  const el = elapsedOf(R.run), lim = first ? el : el - MIN;
+  while (R.run.events.length < plan.length && plan[R.run.events.length].at <= lim) R.run.events.push({ ...plan[R.run.events.length] });
+}
 async function joinRally(raw) {
   const code = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) return 'El código tiene 6 letras o números (sin O, 0, I ni 1).';
   if (!API) return 'Rallies compartidos no disponibles en esta versión.';
   if ('Notification' in window && Notification.permission === 'default' && pushOn()) await Notification.requestPermission().catch(() => {});
   const sub = await getSub();
-  const { status, j } = await api(`/rally/${code}/join`, { sub });
+  const { status, j } = await api(`/rally/${code}/join`, { sub, v: 3 });
   if (status === 0) return 'Sin conexión: hace falta internet para unirse a un rally.';
   if (status === 404) return 'No existe ningún rally con ese código (o ya ha terminado).';
   if (status !== 200 && status !== 429) return 'No se pudo unir al rally. Inténtalo de nuevo.';
-  const cfg = { ...j.cfg, durationMs: j.durationMs };
-  S = { cfg, startTs: 0, durationMs: j.durationMs, pausedTotal: 0, pausedAt: null, events: [], schedule: j.events.map(e => e.at), plan: j.events,
-        finished: false, sync: { role: 'guest', code, off: 0, status: 'ok', subOk: !!sub && status === 200, full: status === 429 } };
-  adopt(j);
-  // lo que ya pasó antes de unirse aparece en el historial, sin alarma
-  const el = raceElapsed(); while (S.events.length < S.plan.length && S.plan[S.events.length].at <= el) S.events.push({ ...S.plan[S.events.length] });
-  save(); return '';
+  if (j.v !== 3 || !validRally(j.rally)) return 'Ese código es de un rally de la versión anterior: ábrelo en la versión 2.0 (blancolang-ai.github.io/eventos/v2/).';
+  R = { v: 3, seed: null, rally: j.rally, parte: j.parte, publicado: !!j.publicado, run: null, done: [],
+    sync: { role: 'guest', code, off: 0, status: 'ok', subOk: !!sub && status === 200, full: status === 429 } };
+  adoptGuest(j, true); save(); return '';
 }
 async function pollGuest() {
-  const sy = S && S.sync; if (!sy || sy.role !== 'guest' || S.finished || pollGuest.busy) return;
+  const sy = R && R.sync; if (!sy || sy.role !== 'guest' || sy.status === 'gone' || pollGuest.busy) return;
   pollGuest.busy = true;
   try {
     const { status, j } = await api(`/rally/${sy.code}`);
-    if (!S || S.sync !== sy) return;
-    if (status === 200) { adopt(j); sy.status = 'ok'; }
-    else if (status === 404) { S.finished = true; sy.status = 'gone'; } // el organizador lo ha finalizado
+    if (!R || R.sync !== sy) return;
+    if (status === 200 && j.v === 3) { adoptGuest(j, false); sy.status = 'ok'; alertEvents(catchUp()); }
+    else if (status === 404) { sy.status = 'gone'; if (R.run) R.run.finished = true; }
     else sy.status = 'offline';
     save(); render();
   } finally { pollGuest.busy = false; }
 }
-// Al abrir la app: renovar la suscripción (iOS puede perderla) y volver a darla de alta en el rally.
 async function resubscribe() {
-  const sy = S && S.sync; if (!sy || !sy.code || S.finished) return;
+  const sy = R && R.sync; if (!sy || !sy.code || sy.status === 'gone') return;
   const sub = await getSub();
-  if (!S || S.sync !== sy) return;
-  if (sub) { const { status, j } = await api(`/rally/${sy.code}/join`, { sub }); if (status === 200) { sy.subOk = true; if (sy.role === 'guest') adopt(j); } else if (status === 429) sy.full = true; }
+  if (!R || R.sync !== sy) return;
+  if (sub) { const { status, j } = await api(`/rally/${sy.code}/join`, { sub, v: 3 }); if (status === 200) { sy.subOk = true; if (sy.role === 'guest' && j.v === 3) adoptGuest(j, false); } else if (status === 429) sy.full = true; }
   else sy.subOk = false;
   save(); render();
 }
 async function setPush(on) {
   localStorage.setItem(PUSH_STORE, on ? '1' : '0');
   for (const id of ['#pushToggle', '#pushToggleRace']) $(id).checked = on;
-  const sy = S && S.sync;
+  const sy = R && R.sync;
   if (on) { if ('Notification' in window && Notification.permission === 'default') await Notification.requestPermission().catch(() => {}); resubscribe(); }
   else if (sy && sy.code) { const sub = await getSubRaw(); if (sub) api(`/rally/${sy.code}/leave`, { sub }); sy.subOk = false; save(); }
   render();
 }
 async function getSubRaw() { try { const s = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); return s && s.toJSON(); } catch { return null; } }
 function syncNote() {
-  const sy = S && S.sync;
-  if (!S || !sy || !API) return '';
-  if (sy.status === 'gone') return 'El organizador ha finalizado el rally.';
+  const sy = R && R.sync;
+  if (!R || !sy || !API) return '';
+  if (sy.status === 'gone') return 'El organizador ha borrado el rally.';
   if (sy.status === 'local') return '⚠️ Sin conexión con el servidor de avisos: este rally funciona solo en este dispositivo y los avisos solo llegan con la app abierta (alarma local).';
-  if (sy.status === 'offline') return sy.role === 'host' ? '⚠️ Sin conexión: la pausa o reanudación se enviará al recuperar internet. Mientras, los avisos con pantalla bloqueada pueden llegar a destiempo.' : '⚠️ Sin conexión: no se puede comprobar si el organizador ha pausado el rally.';
+  if (sy.status === 'offline') return sy.role === 'host' ? '⚠️ Sin conexión: los cambios se enviarán al recuperar internet. Mientras, los avisos con pantalla bloqueada pueden llegar a destiempo.' : '⚠️ Sin conexión: no se puede comprobar lo que hace el organizador.';
   if (sy.status === 'pending') return 'Conectando con el servidor de avisos…';
   if (sy.full) return 'Este rally ya tiene el máximo de 10 dispositivos con avisos: aquí solo sonará con la app abierta.';
   return '';
 }
-const pushActive = () => !!(S && S.sync && S.sync.code && S.sync.subOk && pushOn() && ['ok', 'offline'].includes(S.sync.status) && !S.finished);
+const pushActive = () => !!(R && R.sync && R.sync.code && R.sync.subOk && pushOn() && ['ok', 'offline'].includes(R.sync.status));
 
 // ===== UI =====
 const $ = s => document.querySelector(s);
 const pad = n => String(n).padStart(2, '0');
 function fmt(ms) { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); return pad(Math.floor(s / 3600)) + ':' + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); }
-const segVal = n => $(`.seg[data-name=${n}] .on`).dataset.v;
-function freqHint() {
-  const f = segVal('freq');
-  const [lo, hi] = freqRange(f);
-  $('#freqHint').textContent = `${lo}–${hi} eventos en todo el rally, repartidos al azar`;
-  const L = { baja: 'Baja', media: 'Media', alta: 'Alta' };
-  $('#freqHelp').textContent = LEVELS.map(k => `${L[k]}: ${FREQ[k][0]}–${FREQ[k][1]} eventos en todo el rally`).join(' · ')
-    + ` · Aleatoria: ${freqRange('aleatoria').join('–')} eventos (del mínimo de Baja al máximo de Alta).`;
-}
-// ===== Ajustes =====
-function fillSettings(f) { LEVELS.forEach(k => { $(`#set-${k}-min`).value = f[k][0]; $(`#set-${k}-max`).value = f[k][1]; }); $('#setErr').textContent = ''; }
-function readSettings() {
-  const f = {}, errs = [];
-  for (const k of LEVELS) {
-    const v = ['min', 'max'].map(m => { const s = $(`#set-${k}-${m}`).value.trim(); return /^\d+$/.test(s) ? +s : NaN; });
-    const name = k[0].toUpperCase() + k.slice(1);
-    if (v.some(n => !Number.isInteger(n) || n > 99)) errs.push(`${name}: usa números enteros entre 0 y 99`);
-    else if (v[0] > v[1]) errs.push(`${name}: el mínimo no puede ser mayor que el máximo`);
-    f[k] = v;
-  }
-  if (!errs.length) {
-    if (!(f.baja[0] <= f.media[0] && f.media[0] <= f.alta[0])) errs.push('Los mínimos deben cumplir Baja ≤ Media ≤ Alta');
-    if (!(f.baja[1] <= f.media[1] && f.media[1] <= f.alta[1])) errs.push('Los máximos deben cumplir Baja ≤ Media ≤ Alta');
-  }
-  return { f, errs };
-}
-function openSettings() {
-  fillSettings(FREQ); $('#settings').showModal();
-  history.pushState({ ajustes: true }, ''); // el botón «Atrás» del navegador/móvil cierra Ajustes
-}
-function closeSettings() { if (history.state && history.state.ajustes) history.back(); else if ($('#settings').open) $('#settings').close(); }
-function saveSettings() {
-  const { f, errs } = readSettings();
-  if (errs.length) { $('#setErr').textContent = errs.join('. ') + '.'; return; }
-  FREQ = f; localStorage.setItem(FREQ_STORE, JSON.stringify(f)); freqHint(); closeSettings();
-}
-// ===== Estado de las notificaciones =====
 const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = () => navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
 function notifStatus() {
   if (isIOS() && !isStandalone()) return { k: 'ios', t: 'En iPhone las notificaciones solo funcionan con la app instalada: pulsa Compartir → «Añadir a pantalla de inicio» y ábrela desde el icono.' };
-  if (!('Notification' in window) || !navigator.serviceWorker) return { k: 'unsupported', t: 'Este navegador no admite notificaciones: los eventos solo se verán y sonarán con la app abierta.' };
+  if (!('Notification' in window) || !navigator.serviceWorker) return { k: 'unsupported', t: 'Este navegador no admite notificaciones: las nevadas solo se verán y sonarán con la app abierta.' };
   if (Notification.permission === 'denied') return { k: 'denied', t: 'Notificaciones bloqueadas: actívalas en los ajustes del navegador o del teléfono para recibir avisos.' };
   if (Notification.permission === 'default') return { k: 'default', t: 'Notificaciones sin activar: pulsa «Activar notificaciones».' };
   return { k: 'granted', t: '' };
@@ -343,169 +322,234 @@ function renderNotif() {
   const st = notifStatus();
   for (const id of ['#notifStatus', '#notifStatusRace']) { const el = $(id); el.textContent = st.t; el.dataset.k = st.k; el.classList.toggle('hidden', !st.t); }
 }
-// ===== Atrás / cerrar en la pantalla de carrera =====
-function ensureRaceState() { if (S && !(history.state && (history.state.race || history.state.ajustes || history.state.ayuda))) history.pushState({ race: true }, ''); }
-function endRace() {
-  finishRemote(S && S.sync);
-  S = null; save(); if (wakeLock) setWake(false); $('#wakeToggle').checked = false;
-  if (history.state && history.state.race) history.back();
+// ---- diálogos: todos con ✕, Esc, clic fuera y botón Atrás del móvil ----
+const DLGS = ['#help', '#join', '#load', '#startDlg'];
+// history.back() es asíncrono: si se abre otro diálogo antes de que llegue su popstate, se espera a él (si no, lo cerraría)
+let backs = 0, afterBack = [];
+function goBack() { backs++; history.back(); }
+function openDlg(id) { $(id).showModal(); const push = () => { if ($(id).open) history.pushState({ dlg: id }, ''); }; if (backs) afterBack.push(push); else push(); }
+function closeDlg(id) { if ($(id).open) $(id).close(); } // el evento «close» quita su entrada del historial (goBack)
+const anyDlg = () => DLGS.some(d => $(d).open);
+function ensureRaceState() { if (backs) { afterBack.push(ensureRaceState); return; } if (R && !(history.state && (history.state.race || history.state.dlg))) history.pushState({ race: true }, ''); }
+function dropRally() {
+  finishRemote(R && R.sync);
+  R = null; save(); if (wakeLock) setWake(false); $('#wakeToggle').checked = false;
+  if (history.state && history.state.race) goBack();
   render();
 }
-const isGuest = () => !!(S && S.sync && S.sync.role === 'guest');
-const endQ = () => isGuest() ? '¿Salir del rally? (seguirá en los demás dispositivos)' : '¿Finalizar el rally?';
-const askEnd = () => { if (S && S.finished && isGuest()) { endRace(); return true; } if (confirm(endQ())) { endRace(); return true; } return false; };
+const dropQ = () => isGuest() ? '¿Salir de este rally? (seguirá en los demás dispositivos)' : '¿Empezar un rally nuevo? Se borrará este rally (parte y etapas) en este dispositivo y en los que lo siguen.';
+const askDrop = () => { if (isGuest() && R.sync.status === 'gone') { dropRally(); return true; } if (confirm(dropQ())) { dropRally(); return true; } return false; };
 function show(scr) { document.body.dataset.screen = scr; $('#setup').classList.toggle('hidden', scr !== 'setup'); $('#race').classList.toggle('hidden', scr !== 'race'); }
-// Solo escribe en el DOM si cambia (evita que la región viva se anuncie cada segundo).
 function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
 function setHTML(el, h) { if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } }
+const statusOf = n => isDone(n) ? 'terminada' : R.run && R.run.n === n ? 'en curso' : 'pendiente';
+function etapasHTML(etapas, parte, withStatus) {
+  return etapas.map((e, i) => {
+    const n = i + 1, st = withStatus ? statusOf(n) : '', ntr = e.secciones.reduce((a, s) => a + s.tramos.length, 0);
+    const secs = e.secciones.map(s => `<li><b>${esc(s.nombre)}</b>: ${s.tramos.length ? s.tramos.map(t => esc(t.id) + (t.nombre ? ' ' + esc(t.nombre) : '') + (t.ps ? ' (Power Stage)' : '')).join(' · ') : 'sin tramos'}</li>`).join('');
+    return `<li class="et${st ? ' st-' + st.replace(' ', '-') : ''}" data-n="${n}"><details><summary><span class="en">Etapa ${n} · ${esc(e.largo)}</span><span class="es">${ntr} tramo${ntr === 1 ? '' : 's'}${st ? ' · ' + st : ''}${parte ? ' · ' + parte[i] + ' %' : ''}</span></summary><ul class="secs">${secs}</ul></details></li>`;
+  }).join('');
+}
 function render() {
   renderNotif();
-  const running = !!S;
-  $('#setBtn').disabled = running; $('#setLock').classList.toggle('hidden', !running);
-  if (!S) return show('setup');
+  if (!R) return show('setup');
   show('race');
-  const el = Math.min(raceElapsed(), S.durationMs);
-  $('#remaining').textContent = fmt(S.durationMs - el);
-  $('#elapsed').textContent = fmt(el);
-  $('#pausedTag').classList.toggle('hidden', !S.pausedAt || S.finished);
-  $('#pauseBtn').textContent = S.pausedAt ? 'Reanudar' : 'Pausa';
-  $('#pauseBtn').disabled = S.finished;
-  const sy = S.sync || {}, guest = sy.role === 'guest';
+  const sy = R.sync || {}, guest = isGuest(), host = !guest, run = R.run;
+  setText($('#rallyName'), R.rally.nombre);
   $('#codeBox').classList.toggle('hidden', !sy.code);
   $('#codeVal').textContent = fmtCode(sy.code);
   $('#codeHost').classList.toggle('hidden', guest); $('#codeGuest').classList.toggle('hidden', !guest);
-  $('#shareBtn').classList.toggle('hidden', guest || S.finished);
-  $('#endBtn').textContent = guest ? 'Salir del rally' : 'Finalizar rally';
-  $('#raceClose').setAttribute('aria-label', guest ? 'Salir del rally' : 'Cerrar rally');
+  $('#shareBtn').classList.toggle('hidden', guest);
+  $('#newBtn').textContent = guest ? 'Salir del rally' : 'Nuevo rally';
+  $('#raceClose').setAttribute('aria-label', guest ? 'Salir del rally' : 'Cerrar rally (nuevo rally)');
   const sn = syncNote(); setText($('#syncNote'), sn); $('#syncNote').classList.toggle('hidden', !sn);
   const pa = pushActive(); $('#bgWarn').classList.toggle('hidden', pa); $('#pushOk').classList.toggle('hidden', !pa);
-  const last = S.events.at(-1);
-  setHTML($('#current .cicon'), ic(S.finished ? 'finish' : last ? last.icon : 'road'));
-  setText($('#current .ctext'), S.finished ? 'Rally terminado' : last ? last.text : 'Tramos despejados');
-  setText($('#current .ctime'), last && !S.finished ? 'a las ' + fmt(last.at) + ' de rally' : '');
-  $('#newBtn').classList.toggle('hidden', !S.finished);
-  $('#pauseBtn').classList.toggle('hidden', !!S.finished || guest); // invitados: solo ver
-  $('#zeroNote').classList.toggle('hidden', !(S.schedule && S.schedule.length === 0));
-  const n = S.cfg.tramos || 3, tg = $('#tramos');
-  tg.style.gridTemplateColumns = `repeat(${n},1fr)`;
-  setHTML(tg, Array.from({ length: n }, (_, i) => {
-    const e = S.events.filter(x => x.tramo === i + 1).at(-1);
-    return `<div class="tramo${e && e === last ? ' new' : ''}" data-tramo="${i + 1}"><b>T${i + 1}</b><span class="ti">${ic(e ? e.icon : 'road')}</span><small>${e ? esc(e.label) : 'Despejado'}</small>${e ? `<time>${fmt(e.at)}</time>` : ''}</div>`;
-  }).join(''));
-  const h = $('#history');
-  if (h.childElementCount !== S.events.length) {
-    h.innerHTML = '';
-    S.events.slice().reverse().forEach(e => {
-      const li = document.createElement('li');
-      li.innerHTML = `<time>${fmt(e.at)}</time><span class="hi">${ic(e.icon)}</span><span>${esc(e.text)}</span>`;
-      h.appendChild(li);
-    });
+  // etapa en curso (o la última)
+  $('#stage').classList.toggle('hidden', !run);
+  if (run) {
+    const el = Math.min(elapsedOf(run), run.durationMs), last = run.events.at(-1);
+    setText($('#stageTitle'), etapaName(run.n) + (run.finished ? ' · terminada' : ''));
+    $('#remaining').textContent = fmt(run.finished ? 0 : run.durationMs - el);
+    $('#elapsed').textContent = fmt(el);
+    $('#pausedTag').classList.toggle('hidden', !run.pausedAt || run.finished);
+    setText($('#startRes'), run.inicio ? `Comienzo de etapa: NIEVA · intensidad ${NIVEL[run.inicio]}` : 'Comienzo de etapa: NO NIEVA');
+    $('#startRes').dataset.nieve = run.inicio ? '1' : '0';
+    setHTML($('#current .cicon'), ic(run.finished ? 'finish' : last ? 'snow' : 'road'));
+    setText($('#current .ctext'), run.finished ? 'Etapa terminada' : last ? last.label : 'No nieva');
+    setText($('#current .ctime'), last && !run.finished ? 'a las ' + fmt(last.at) + ' de etapa' : '');
+    $('#pauseBtn').textContent = run.pausedAt ? 'Reanudar' : 'Pausa';
+    for (const b of ['#pauseBtn', '#endStageBtn']) $(b).classList.toggle('hidden', guest || run.finished);
   }
+  const nx = nextEtapa(), canNext = host && nx && (!run || run.finished);
+  $('#nextBtn').classList.toggle('hidden', !canNext);
+  if (nx) setText($('#nextBtn'), `Comienzo etapa ${nx} · ${etapaOf(nx).corto}`);
+  $('#allDone').classList.toggle('hidden', !!nx || !(run && run.finished));
+  // parte
+  setHTML($('#parte'), R.rally.etapas.map((e, i) => `<li><span>Etapa ${i + 1} · ${esc(e.largo)}</span><b>${R.parte[i]} %</b></li>`).join(''));
+  setText($('#parteTag'), R.publicado ? 'Publicado' : 'Borrador');
+  $('#parteTag').dataset.pub = R.publicado ? '1' : '0';
+  setText($('#parteHint'), R.publicado ? 'Parte publicado: ya no se puede cambiar (para otro, «Nuevo rally»).' : guest ? 'El organizador aún puede cambiar este parte.' : 'Puedes pedir «Otro parte» hasta marcarlo como publicado.');
+  $('#rerollBtn').classList.toggle('hidden', guest || R.publicado);
+  $('#publishBtn').classList.toggle('hidden', guest || R.publicado);
+  $('#shareParteBtn').classList.toggle('hidden', !navigator.share);
+  setHTML($('#etapas'), etapasHTML(R.rally.etapas, null, true));
+  // historial de todas las etapas (lo más reciente arriba)
+  const all = R.done.flatMap(d => d.events).concat(run ? run.events : []);
+  const hh = all.slice().reverse().map(e => `<li><time>E${e.etapa} ${fmt(e.at)}</time><span class="hi">${ic('snow')}</span><span>${esc(e.text)}</span></li>`).join('');
+  setHTML($('#history'), hh || '<li class="empty">Sin nevadas todavía</li>');
   $('#notifBtn').classList.toggle('hidden', !('Notification' in window) || Notification.permission !== 'default' || (isIOS() && !isStandalone()));
 }
 function tick() { alertEvents(catchUp()); render(); }
 
+// ---- carga del Excel ----
+let book = null; // getXml del Excel abierto (solo mientras el diálogo está abierto)
+let preview = null;
+async function onFile(file) {
+  $('#loadErr').textContent = '';
+  if (!file) return;
+  if (!/\.xlsx$/i.test(file.name || '') && file.type && !/spreadsheetml/.test(file.type)) { $('#loadErr').textContent = 'Elige el Excel del rally (.xlsx).'; return; }
+  try {
+    $('#loadErr').textContent = 'Leyendo el Excel…';
+    book = await X.abrir(await file.arrayBuffer());
+    $('#loadErr').textContent = '';
+    const names = X.hojas(book);
+    let est = null, err = '';
+    try { est = X.estructura(book); } catch (e) { err = e.message; }
+    const sel = $('#sheetSel'); sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
+    sel.value = est ? est.hoja : names[0];
+    showPreview(est, err);
+    openDlg('#load');
+  } catch (e) { book = null; $('#loadErr').textContent = 'No se pudo leer el archivo: ' + e.message; }
+  finally { $('#fileIn').value = ''; }
+}
+function showPreview(est, err) {
+  preview = est;
+  setText($('#loadInfo'), est ? `Pestaña: ${est.hoja} · Rally: ${est.rally}` : `Pestaña: ${$('#sheetSel').value}`);
+  setText($('#sheetErr'), err || '');
+  $('#loadWarn').classList.toggle('hidden', !(est && est.aviso)); setText($('#loadWarn'), est && est.aviso || '');
+  setHTML($('#loadPrev'), est ? etapasHTML(est.etapas, null, false) : '');
+  $('#loadGo').disabled = !est;
+}
+// ---- comienzo de etapa ----
+function openStart() {
+  const n = nextEtapa(); if (!n || !isHost()) return;
+  $('#startTitle').textContent = `Comienzo etapa ${n}`;
+  setText($('#startInfo'), `${etapaOf(n).largo} · probabilidad de nieve ${R.parte[n - 1]} %`);
+  $('#hours').value = String(DEF_MS / 3600000); $('#minutes').value = '0'; $('#startErr').textContent = '';
+  $('#startLock').classList.toggle('hidden', R.publicado);
+  $('#startGo').dataset.n = n;
+  openDlg('#startDlg');
+}
+function readDuration() {
+  const raw = s => $(s).value.trim(), ok = s => s === '' || /^\d+$/.test(s);
+  const hs = raw('#hours'), ms_ = raw('#minutes');
+  if (!ok(hs) || !ok(ms_)) return 'Usa horas y minutos enteros (sin decimales)';
+  const h = +hs || 0, m = +ms_ || 0;
+  if (m > 59) return 'Los minutos deben estar entre 0 y 59';
+  const ms = (h * 60 + m) * MIN;
+  if (ms <= 0) return 'Indica una duración';
+  if (ms > MAX_MS) return 'La duración máxima es 48 h 00 min';
+  return ms;
+}
+
 let outside = () => false;
 function init() {
-  document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e => {
-    if (e.target.tagName !== 'BUTTON') return;
-    seg.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b === e.target); b.setAttribute('aria-pressed', b === e.target); }); freqHint();
-  }));
-  document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.classList.contains('on')));
-  freqHint();
-  $('#startBtn').onclick = () => {
-    const raw = s => $(s).value.trim(), ok = s => s === '' || /^\d+$/.test(s);
-    const hs = raw('#hours'), ms_ = raw('#minutes');
-    if (!ok(hs) || !ok(ms_)) return alert('Usa horas y minutos enteros (sin decimales)');
-    const h = +hs || 0, m = +ms_ || 0;
-    if (m > 59) return alert('Los minutos deben estar entre 0 y 59');
-    const ms = (h * 60 + m) * MIN;
-    if (ms <= 0) return alert('Indica una duración');
-    if (ms > MAX_MS) return alert('La duración máxima es 48 h 00 min');
-    alarm(); // desbloquea el audio con un gesto del usuario
-    const perm = 'Notification' in window && Notification.permission === 'default' ? Notification.requestPermission().catch(() => {}) : Promise.resolve();
-    startRace({ durationMs: ms, type: segVal('type'), freq: segVal('freq'), intensity: segVal('intensity'), tramos: +segVal('tramos') });
-    if (!API) S.sync = null;
-    ensureRaceState(); render();
-    Promise.resolve(perm).then(() => { render(); hostCreate(); });
-  };
-  $('#pauseBtn').onclick = () => { if (isGuest()) return; S.pausedAt ? (resume(), queue('resume')) : (pause(), queue('pause')); render(); };
-  $('#endBtn').onclick = $('#raceClose').onclick = askEnd;
-  $('#newBtn').onclick = endRace; // rally terminado: volver a la configuración sin preguntar
-  $('#wakeToggle').onchange = e => setWake(e.target.checked);
-  $('#notifBtn').onclick = () => Notification.requestPermission().then(() => { render(); resubscribe(); });
-  // ---- rally compartido ----
   for (const id of ['#pushToggle', '#pushToggleRace']) { $(id).checked = pushOn(); $(id).onchange = e => setPush(e.target.checked); }
   $('#joinBtn').classList.toggle('hidden', !API); $('#pushRow').classList.toggle('hidden', !API); $('#pushRowRace').classList.toggle('hidden', !API); $('#pushHint').classList.toggle('hidden', !API);
-  const closeJoin = () => { if (history.state && history.state.unirse) history.back(); else if ($('#join').open) $('#join').close(); };
-  $('#joinBtn').onclick = () => { if (S) return; $('#joinErr').textContent = ''; $('#joinCode').value = ''; $('#join').showModal(); history.pushState({ unirse: true }, ''); };
-  $('#joinClose').onclick = $('#joinCancel').onclick = closeJoin;
-  $('#join').addEventListener('cancel', e => { e.preventDefault(); closeJoin(); });
-  $('#join').addEventListener('click', e => { if (outside(e)) closeJoin(); });
+  outside = e => { const r = e.currentTarget.getBoundingClientRect(); return e.target === e.currentTarget && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
+  for (const d of DLGS) {
+    $(d).addEventListener('cancel', e => { e.preventDefault(); closeDlg(d); });
+    $(d).addEventListener('click', e => { if (outside(e)) closeDlg(d); });
+    $(d).addEventListener('close', () => { if (history.state && history.state.dlg === d) goBack(); if (d === '#load') book = null; });
+  }
+  // ---- carga ----
+  $('#fileIn').onchange = e => onFile(e.target.files && e.target.files[0]);
+  $('#fileBtn').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#fileIn').click(); } });
+  $('#sheetSel').onchange = () => { if (!book) return; let est = null, err = ''; try { est = X.estructura(book, $('#sheetSel').value); } catch (e) { err = e.message; } showPreview(est, err); };
+  $('#loadClose').onclick = $('#loadCancel').onclick = () => closeDlg('#load');
+  $('#loadGo').onclick = () => {
+    if (!preview || R) return;
+    alarm(); // gesto del usuario: activa el audio
+    const perm = 'Notification' in window && Notification.permission === 'default' ? Notification.requestPermission().catch(() => {}) : Promise.resolve();
+    newRally(preview, window.__EVENTOS_TEST_SEED ?? undefined); preview = null; book = null; // (las pruebas fijan la semilla)
+    if (!API) R.sync = null;
+    $('#load').close(); if (history.state && history.state.dlg === '#load') history.replaceState({ race: true }, '');
+    ensureRaceState(); render(); save();
+    Promise.resolve(perm).then(() => { render(); hostCreate(); });
+  };
+  // ---- parte ----
+  $('#rerollBtn').onclick = () => { reroll(); render(); };
+  $('#publishBtn').onclick = () => { if (confirm('¿Marcar el parte como publicado? Ya no se podrá cambiar (para otro parte habrá que empezar un rally nuevo).')) { publish(); render(); } };
+  const copy = async t => { try { await navigator.clipboard.writeText(t); return true; } catch { const ta = document.createElement('textarea'); ta.value = t; document.body.append(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok; } };
+  $('#copyBtn').onclick = async () => { const ok = await copy(parteText()); $('#copyBtn').textContent = ok ? 'Copiado' : 'No se pudo copiar'; setTimeout(() => $('#copyBtn').textContent = 'Copiar parte', 2000); };
+  $('#shareParteBtn').onclick = async () => { try { await navigator.share({ text: parteText() }); } catch {} };
+  // ---- etapas ----
+  $('#nextBtn').onclick = openStart;
+  $('#startClose').onclick = $('#startCancel').onclick = () => closeDlg('#startDlg');
+  $('#startGo').onclick = () => {
+    const ms = readDuration(); if (typeof ms === 'string') { $('#startErr').textContent = ms; return; }
+    const n = +$('#startGo').dataset.n;
+    alarm(); // desbloquea el audio con un gesto del usuario
+    startStage(n, ms);
+    closeDlg('#startDlg'); tick();
+  };
+  const clamp = (el, max) => el.addEventListener('change', () => { const t = el.value.trim(); if (/^-?\d+$/.test(t)) el.value = Math.min(max, Math.max(0, +t)); });
+  clamp($('#hours'), 48); clamp($('#minutes'), 59);
+  $('#pauseBtn').onclick = () => { if (isGuest() || !R.run) return; R.run.pausedAt ? (resume(), queue('resume')) : (pause(), queue('pause')); render(); };
+  $('#endStageBtn').onclick = () => { if (R && R.run && confirm(`¿Finalizar ${etapaName(R.run.n)} ahora? Ya no caerán más nevadas en esta etapa.`)) { endStage(); render(); } };
+  $('#newBtn').onclick = $('#raceClose').onclick = askDrop;
+  $('#wakeToggle').onchange = e => setWake(e.target.checked);
+  $('#notifBtn').onclick = () => Notification.requestPermission().then(() => { render(); resubscribe(); });
+  // ---- unirse ----
+  $('#joinBtn').onclick = () => { if (R) return; $('#joinErr').textContent = ''; $('#joinCode').value = ''; openDlg('#join'); };
+  $('#joinClose').onclick = $('#joinCancel').onclick = () => closeDlg('#join');
   $('#joinCode').addEventListener('input', e => { const v = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); e.target.value = v.length > 3 ? v.slice(0, 3) + '-' + v.slice(3) : v; });
   $('#joinForm').onsubmit = async e => {
-    e.preventDefault(); alarm(); // gesto del usuario: activa el audio de la alarma fuerte
+    e.preventDefault(); alarm();
     const b = $('#joinGo'); b.disabled = true; $('#joinErr').textContent = 'Conectando…';
     const err = await joinRally($('#joinCode').value); b.disabled = false;
     $('#joinErr').textContent = err; if (err) return;
-    $('#join').close(); if (history.state && history.state.unirse) history.replaceState({ race: true }, '');
+    $('#join').close(); if (history.state && history.state.dlg === '#join') history.replaceState({ race: true }, '');
     ensureRaceState(); render();
   };
   $('#shareBtn').onclick = async () => {
-    const c = fmtCode(S && S.sync && S.sync.code), t = `Código del rally de Eventos: ${c}`;
-    try { if (navigator.share) return await navigator.share({ text: t }); await navigator.clipboard.writeText(c); $('#shareBtn').textContent = 'Copiado'; setTimeout(() => $('#shareBtn').textContent = 'Compartir código', 1500); } catch {}
+    const c = fmtCode(R && R.sync && R.sync.code), t = `Código del rally de Eventos: ${c}`;
+    try { if (navigator.share) return await navigator.share({ text: t }); await navigator.clipboard.writeText(c); $('#shareBtn').textContent = 'Copiado'; setTimeout(() => $('#shareBtn').textContent = 'Compartir código', 2000); } catch {}
   };
-  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') tick(); }); // aviso push con la app abierta
+  if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') { if (isGuest()) pollGuest(); tick(); } });
   window.addEventListener('online', () => { flush(); retryFinish(); hostCreate(); pollGuest(); });
-  $('#helpClose').onclick = () => $('#help').close();
-  $('#helpBtn').onclick = () => { $('#help').showModal(); history.pushState({ ayuda: true }, ''); };
-  $('#help').addEventListener('close', () => { if (history.state && history.state.ayuda) history.back(); });
-  // clic en el fondo oscuro cierra los diálogos
-  outside = e => { const r = e.currentTarget.getBoundingClientRect(); return e.target === e.currentTarget && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom); };
-  $('#help').addEventListener('click', e => { if (outside(e)) $('#help').close(); });
-  $('#settings').addEventListener('click', e => { if (outside(e)) closeSettings(); });
-    // Enteros fuera de rango se ajustan al salir del campo; los decimales no se redondean (se avisa al empezar).
-  const clamp = (el, max) => el.addEventListener('change', () => { const t = el.value.trim(); if (/^-?\d+$/.test(t)) el.value = Math.min(max, Math.max(0, +t)); });
-  clamp($('#hours'), 48); clamp($('#minutes'), 59);
-  $('#setBtn').onclick = () => { if (!S) openSettings(); };
-  $('#setClose').onclick = $('#setBack').onclick = $('#setCancel').onclick = closeSettings;
-  $('#setSave').onclick = saveSettings;
-  $('#setReset').onclick = () => fillSettings(FREQ_DEFAULT);
-  $('#settings').addEventListener('cancel', e => { e.preventDefault(); closeSettings(); }); // tecla Esc
+  // ---- ayuda ----
+  $('#helpClose').onclick = () => closeDlg('#help');
+  $('#helpBtn').onclick = () => openDlg('#help');
   window.addEventListener('popstate', () => {
+    if (backs) { backs--; if (!backs) afterBack.splice(0).forEach(f => f()); return; } // vuelta atrás pedida por la app
     let wasOpen = false;
-    for (const d of ['#settings', '#help', '#join']) if ($(d).open) { $(d).close(); wasOpen = true; }
-    if (wasOpen || !S) return; // Atrás cerró un diálogo, o no hay rally
-    if (history.state && history.state.race) return;
-    // Atrás en la pantalla de carrera: preguntar si se finaliza
-    if (S.finished && isGuest()) { finishRemote(S.sync); S = null; save(); render(); }
-    else if (confirm(endQ())) { finishRemote(S.sync); S = null; save(); if (wakeLock) setWake(false); $('#wakeToggle').checked = false; render(); }
-    else history.pushState({ race: true }, '');
+    for (const d of DLGS) if ($(d).open) { $(d).close(); wasOpen = true; }
+    if (wasOpen || !R) return;
+    if (history.state && (history.state.race || history.state.dlg)) return;
+    // Atrás en la pantalla del rally: preguntar
+    if (!askDrop()) history.pushState({ race: true }, '');
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') { tick(); resubscribe(); pollGuest(); flush(); if ($('#wakeToggle').checked && S && !S.finished) setWake(true); }
+    if (document.visibilityState === 'visible') { tick(); resubscribe(); pollGuest(); flush(); if ($('#wakeToggle').checked && R && R.run && !R.run.finished) setWake(true); }
   });
-  S = load();
-  // Tras recargar con un diálogo abierto, history.state puede ser «ajustes»/«ayuda» sin diálogo: normalizar.
-  if (history.state && (history.state.ajustes || history.state.ayuda || history.state.unirse)) history.back(); // vuelve a la entrada anterior (rally o inicio) sin preguntar
+  R = load();
+  if (history.state && history.state.dlg) goBack();
   ensureRaceState();
   tick();
   setInterval(tick, 1000);
-  // sincronización: invitados consultan el estado cada 10 s; el creador reintenta lo pendiente cada 15 s
   setInterval(() => { if (document.visibilityState === 'visible') pollGuest(); }, +(localStorage.getItem('eventos.poll') || 10000));
-  setInterval(() => { flush(); retryFinish(); if (S && S.sync && S.sync.status === 'local' && !S.sync.code && navigator.onLine) hostCreate(); }, 15000);
-  if (S && S.sync && S.sync.status === 'pending') hostCreate();
+  setInterval(() => { flush(); retryFinish(); if (R && R.sync && R.sync.status === 'local' && !R.sync.code && navigator.onLine) hostCreate(); }, 15000);
+  if (R && R.sync && R.sync.status === 'pending') hostCreate();
   resubscribe(); pollGuest(); flush(); retryFinish();
   if ('serviceWorker' in navigator) {
-    // Al activarse un SW nuevo (skipWaiting + clients.claim) recargamos una vez para usar los archivos nuevos.
     const hadController = !!navigator.serviceWorker.controller; let reloaded = false;
-    // No recargar con un diálogo abierto (se perderían cambios sin guardar): esperar a que se cierre.
-    const reloadSoon = () => { if (reloaded) return; if ($('#settings').open || $('#help').open || $('#join').open) return setTimeout(reloadSoon, 1000); reloaded = true; location.reload(); };
+    const reloadSoon = () => { if (reloaded) return; if (anyDlg()) return setTimeout(reloadSoon, 1000); reloaded = true; location.reload(); };
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadSoon(); });
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
   }
 }
-window.Eventos = { get FREQ() { return FREQ; }, FREQ_DEFAULT, validFreq, esc, notifStatus, freqRange, schedule, makeEvent, get state() { return S; }, raceElapsed, catchUp, pause, resume, get API() { return API; }, fmtCode, pushActive };
+window.Eventos = { esc, notifStatus, get state() { return R; }, raceElapsed, catchUp, pause, resume, startStage, endStage, reroll, publish, parteText, stagePlan, nextEtapa, get API() { return API; }, fmtCode, pushActive, validState };
 init();
 
 // ---------- sin zoom (pellizco y doble toque) ----------
