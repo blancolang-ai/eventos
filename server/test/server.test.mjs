@@ -95,3 +95,69 @@ test('API: varios eventos vencidos a la vez = un solo aviso agrupado; eventos pa
   assert.deepEqual(JSON.parse(await decrypt(ua1, mine[0].body)).ids, ['x', 'y']);
   await post(`/rally/${r.code}/finish`, { token: r.token });
 });
+
+// ---- 3.0: rally con parte y etapas (datos sintéticos) ----
+const rally3 = { nombre: 'Rally Sintético', etapas: [
+  { corto: 'Viernes', largo: 'Viernes · Día 1', secciones: [{ nombre: 'Día 1 Mañana', tramos: [{ id: 'TC1', nombre: 'Uno', ps: false }] }, { nombre: 'Día 1 Tarde', tramos: [{ id: 'TC2', nombre: 'Dos', ps: false }] }] },
+  { corto: 'Sábado', largo: 'Sábado · Día 2', secciones: [{ nombre: 'Día 2', tramos: [{ id: 'TC3', nombre: 'Tres', ps: true }] }] }] };
+const nev = (id, at, n = 1, level = 'alta') => ({ id, at, text: `Etapa ${n} (Viernes): Nevada ${level}`, label: 'Nevada ' + level, icon: 'snow', kind: 'clima', level });
+test('API 3.0: crear sin pilotos, parte editable hasta publicar, etapa con aviso al comienzo, pausa, fin de etapa, 2.0 y 3.0 no se mezclan', async () => {
+  got = [];
+  assert.equal((await post('/rally', { v: 3, rally: { nombre: 'x', etapas: [] }, parte: [] })).status, 400);
+  assert.equal((await post('/rally', { v: 3, rally: rally3, parte: [50] })).status, 400, 'un % por etapa');
+  const evil = { ...rally3, pilotos: [{ nombre: 'Ana Sintética', dorsal: 1 }], etapas: rally3.etapas.map(e => ({ ...e, extra: 'Bea Inventada' })) };
+  const c = await (await post('/rally', { v: 3, rally: evil, parte: [50, 10], publicado: false, sub: sub(ua1, 31) })).json();
+  assert.match(c.code, /^[A-HJ-NP-Z2-9]{6}$/); assert.match(c.token, /^[0-9a-f]{32}$/);
+  let st = await (await fetch(`${API}/rally/${c.code}`)).json();
+  assert.equal(st.v, 3); assert.deepEqual(st.parte, [50, 10]); assert.equal(st.publicado, false); assert.equal(st.run, null); assert.equal(st.token, undefined);
+  assert.ok(!JSON.stringify(st).includes('Ana Sintética') && !JSON.stringify(st).includes('Bea Inventada'), 'solo se guarda la estructura pública');
+  assert.deepEqual(st.rally.etapas.map(e => e.n), [1, 2]);
+  // parte: el organizador lo cambia hasta publicarlo
+  assert.equal((await post(`/rally/${c.code}/parte`, { token: 'x'.repeat(32), parte: [90, 90] })).status, 403);
+  assert.equal((await post(`/rally/${c.code}/parte`, { token: c.token, parte: [70, 20] })).status, 200);
+  assert.equal((await post(`/rally/${c.code}/parte`, { token: c.token, parte: [70, 20, 30] })).status, 400);
+  assert.equal((await (await post(`/rally/${c.code}/parte`, { token: c.token, parte: [70, 20], publicado: true })).json()).publicado, true);
+  assert.equal((await post(`/rally/${c.code}/parte`, { token: c.token, parte: [10, 10] })).status, 409, 'publicado: ya no cambia');
+  // un móvil 2.0 no puede unirse a un rally 3.0; un 3.0 sí
+  assert.equal((await post(`/rally/${c.code}/join`, { sub: sub(ua2, 32) })).status, 404);
+  assert.equal((await post(`/rally/${c.code}/join`, { sub: sub(ua2, 32), v: 3 })).status, 200);
+  // pausa sin etapa: nada que pausar
+  assert.equal((await post(`/rally/${c.code}/pause`, { token: c.token })).status, 409);
+  // etapa 1: nevada al comienzo (se avisa ya) y otra a los 2 s
+  assert.equal((await post(`/rally/${c.code}/etapa`, { token: c.token, n: 1, durationMs: 60e3, events: [{ ...nev('s1e1', 0), text: 'x'.repeat(121) }] })).status, 400);
+  assert.equal((await post(`/rally/${c.code}/etapa`, { token: c.token, n: 1, durationMs: 60e3, events: [nev('s1e1', 0, 1, 'baja'), nev('s1e2', 2000)] })).status, 200);
+  await wait(1200);
+  const a = got.filter(g => g.path === '/push/31' || g.path === '/push/32');
+  assert.equal(a.length, 2, 'aviso del comienzo a cada dispositivo');
+  const pa = JSON.parse(await decrypt(ua1, a.find(g => g.path === '/push/31').body));
+  assert.deepEqual(pa.ids, ['s1e1']); assert.equal(pa.etapa, 1); assert.equal(pa.kind, 'clima'); assert.equal(pa.title, 'Etapa 1 (Viernes): Nevada baja');
+  // repetir la misma etapa (doble toque / reintento): no cambia nada
+  const st1 = await (await post(`/rally/${c.code}/etapa`, { token: c.token, n: 1, durationMs: 99e3, events: [] })).json();
+  assert.equal(st1.run.durationMs, 60e3); assert.equal(st1.run.events.length, 2);
+  // pausa: no se avisa; reanudar: llega desplazado
+  got = [];
+  const pz = await (await post(`/rally/${c.code}/pause`, { token: c.token })).json(); assert.ok(pz.run.pausedAt);
+  await wait(2000); assert.equal(got.length, 0, 'en pausa no nieva');
+  const rs = await (await post(`/rally/${c.code}/resume`, { token: c.token })).json(); assert.equal(rs.run.pausedAt, null); assert.ok(rs.run.pausedTotal >= 1500);
+  await wait(1800); assert.equal(got.filter(g => g.path.startsWith('/push/3')).length, 2);
+  // fin de etapa: pasa a «done»; empezar la 2 con retraso (sin conexión): lo de hace > 2 min no se avisa
+  st = await (await post(`/rally/${c.code}/fin-etapa`, { token: c.token, n: 1 })).json();
+  assert.equal(st.run, null); assert.deepEqual(st.done.map(d => [d.n, d.events.length]), [[1, 2]]);
+  got = [];
+  st = await (await post(`/rally/${c.code}/etapa`, { token: c.token, n: 2, durationMs: 600e3, at: Date.now() - 200e3, events: [nev('s2e1', 0, 2), nev('s2e2', 199e3, 2)] })).json();
+  assert.equal(st.run.n, 2); await wait(1200);
+  const late = got.filter(g => g.path === '/push/31');
+  assert.equal(late.length, 1); assert.deepEqual(JSON.parse(await decrypt(ua1, late[0].body)).ids, ['s2e2']);
+  assert.equal((await post(`/rally/${c.code}/finish`, { token: c.token })).status, 200);
+  assert.equal((await fetch(`${API}/rally/${c.code}`)).status, 404);
+});
+test('API 3.0: crear con una etapa ya empezada sin conexión; un móvil 3.0 que se une a un rally 2.0 recibe v:2', async () => {
+  const c = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], publicado: true, etapa: { n: 1, durationMs: 60e3, elapsedMs: 5000, events: [nev('s1e1', 0), nev('s1e2', 30e3)] } })).json();
+  assert.equal(c.run.n, 1); assert.ok(c.serverNow - c.run.startTs >= 4900);
+  await post(`/rally/${c.code}/finish`, { token: c.token });
+  const old = await (await post('/rally', { durationMs: 60e3, cfg: { tramos: 7 }, events: [ev('a', 30000)] })).json(); // 2.0 (sin comprobar nº de tramos)
+  assert.ok(old.code);
+  const j = await (await post(`/rally/${old.code}/join`, { v: 3 })).json(); assert.equal(j.v, 2);
+  assert.equal((await post(`/rally/${old.code}/etapa`, { token: old.token, n: 1 })).status, 400);
+  await post(`/rally/${old.code}/finish`, { token: old.token });
+});

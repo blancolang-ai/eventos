@@ -14,7 +14,6 @@ test('gestos de iOS bloqueados', async ({ page }) => {
 });
 test('campos de texto >= 16px (sin zoom al enfocar)', async ({ page }) => {
   await page.goto('./');
-  await page.click('#setBtn');
   const fs = await page.$$eval('input:not([type=checkbox]):not([type=radio]),select,textarea', es => es.map(e => parseFloat(getComputedStyle(e).fontSize)));
   expect(fs.length).toBeGreaterThan(3); for (const f of fs) expect(f).toBeGreaterThanOrEqual(16);
 });

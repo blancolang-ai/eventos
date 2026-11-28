@@ -6,6 +6,8 @@ const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sin O/0 ni I/1
 const H24 = 24 * 3600e3, GRACE = 10 * 60e3, MAX_MS = 48 * 3600e3;
 const MAX_SUBS = 10;   // ~0,6–0,8 ms de CPU por aviso: 10 dispositivos ≈ 6–8 ms, dentro de los 10 ms del plan gratuito
 const MAX_EVENTS = 300;
+const D7 = 7 * 24 * 3600e3; // 3.0: un rally (varios días) se borra 7 días después de la última actividad
+const LATE = 2 * 60e3;   // 3.0: al empezar una etapa con retraso (sin conexión), no se avisa de lo que pasó hace más de 2 min
 const json = (o, s = 200, h = {}) => new Response(JSON.stringify(o), { status: s, headers: { 'Content-Type': 'application/json', ...h } });
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => ALPHA[b & 31]).join('');
 const normCode = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -21,6 +23,25 @@ function cors(req, env) {
   const o = req.headers.get('Origin');
   return { 'Access-Control-Allow-Origin': o && allowed.includes(o) ? o : allowed[0], 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
 }
+
+// 3.0: solo se aceptan los datos públicos de la estructura (nombre del rally, etapas, secciones y tramos). Nada de pilotos.
+function cleanRally(x) {
+  if (!x || !str(x.nombre, 80) || !Array.isArray(x.etapas) || !x.etapas.length || x.etapas.length > 10) return null;
+  let nsec = 0, ntr = 0;
+  const etapas = x.etapas.map((e, i) => {
+    if (!e || !str(e.corto, 30) || !str(e.largo, 50) || !Array.isArray(e.secciones)) return null;
+    const secciones = e.secciones.map(s => {
+      if (!s || !str(s.nombre, 60) || !Array.isArray(s.tramos)) return null;
+      nsec++; ntr += s.tramos.length;
+      const tramos = s.tramos.map(t => t && str(t.id, 10) && str(t.nombre, 80) ? { id: t.id, nombre: t.nombre, ps: t.ps === true } : null);
+      return tramos.every(Boolean) ? { nombre: s.nombre, tramos } : null;
+    });
+    return secciones.every(Boolean) ? { n: i + 1, corto: e.corto, largo: e.largo, secciones } : null;
+  });
+  if (!etapas.every(Boolean) || nsec > 20 || ntr > 60) return null;
+  return { nombre: x.nombre, etapas };
+}
+const cleanParte = (p, n) => Array.isArray(p) && p.length === n && p.every(v => Number.isInteger(v) && v >= 0 && v <= 100) ? p.slice() : null;
 
 export default {
   async fetch(req, env) {
@@ -51,7 +72,7 @@ async function route(req, env) {
   const stub = env.RALLY.get(env.RALLY.idFromName(code));
   const act = p[2] || 'state';
   if (req.method === 'GET' && act === 'state') { const r = await stub.state(); return json(r.body, r.status); }
-  if (req.method === 'POST' && ['join', 'leave', 'pause', 'resume', 'finish'].includes(act)) { const r = await stub.act(act, body); return json(r.body, r.status); }
+  if (req.method === 'POST' && ['join', 'leave', 'pause', 'resume', 'finish', 'parte', 'etapa', 'fin-etapa'].includes(act)) { const r = await stub.act(act, body); return json(r.body, r.status); }
   return json({ error: 'not_found' }, 404);
 }
 
@@ -65,10 +86,11 @@ export class Rally extends DurableObject {
   elapsed(r, now = this.now()) { return now - r.startTs - r.pausedTotal - (r.pausedAt ? now - r.pausedAt : 0); }
   async create(code, b) {
     if (await this.load()) return { status: 409, body: { error: 'taken' } };
+    if (b.v === 3) return this.create3(code, b);
     const d = b.durationMs, ev = b.events;
     if (!Number.isFinite(d) || d <= 0 || d > MAX_MS || !Array.isArray(ev) || ev.length > MAX_EVENTS
       || !ev.every(e => e && str(e.id, 40) && Number.isFinite(e.at) && e.at >= 0 && e.at <= d && str(e.text, 120) && str(e.label, 60) && str(e.icon, 20) && Number.isInteger(e.tramo))
-      || !b.cfg || ![3, 4, 5].includes(b.cfg.tramos)) return { status: 400, body: { error: 'bad_rally' } };
+      || !b.cfg || typeof b.cfg !== 'object') return { status: 400, body: { error: 'bad_rally' } };
     const now = this.now(), age = Math.min(Math.max(0, +b.elapsedMs || 0), d); // el anfitrión empezó hace «age» ms
     const token = hex(crypto.getRandomValues(new Uint8Array(16)));
     const events = ev.map(e => ({ id: e.id, at: e.at, text: e.text, label: e.label, icon: e.icon, kind: e.kind, tramo: e.tramo, level: e.level })).sort((a, c) => a.at - c.at);
@@ -80,10 +102,13 @@ export class Rally extends DurableObject {
     await this.put(r); await this.schedule(r);
     return { status: 200, body: { ...this.pub(r), token } };
   }
-  async state() { const r = await this.load(); return r ? { status: 200, body: this.pub(r) } : { status: 404, body: { error: 'gone' } }; }
+  async state() { const r = await this.load(); return r ? { status: 200, body: r.v === 3 ? this.pub3(r) : this.pub(r) } : { status: 404, body: { error: 'gone' } }; }
   async act(act, b) {
     const r = await this.load();
     if (!r) return { status: 404, body: { error: 'gone' } };
+    if (r.v === 3) return this.act3(r, act, b);
+    if (['parte', 'etapa', 'fin-etapa'].includes(act)) return { status: 400, body: { error: 'v2' } };
+    if (act === 'join' && b.v === 3) return { status: 200, body: { ...this.pub(r), v: 2 } }; // un móvil 3.0 que se une a un rally 2.0: se le avisa
     if (act === 'join' || act === 'leave') {
       if (!okSub(b.sub)) return act === 'join' ? { status: 200, body: this.pub(r) } : { status: 400, body: { error: 'bad_sub' } };
       r.subs = r.subs.filter(s => s.endpoint !== b.sub.endpoint);
@@ -99,9 +124,85 @@ export class Rally extends DurableObject {
     await this.put(r); await this.schedule(r);
     return { status: 200, body: this.pub(r) };
   }
+  // ================= 3.0: rally con parte meteorológico y etapas (cada etapa con su reloj) =================
+  pub3(r) {
+    const run = r.run ? { n: r.run.n, startTs: r.run.startTs, durationMs: r.run.durationMs, pausedTotal: r.run.pausedTotal, pausedAt: r.run.pausedAt, events: r.run.events } : null;
+    return { v: 3, code: r.code, serverNow: this.now(), rally: r.rally, parte: r.parte, publicado: r.publicado, run, done: r.done, finished: false };
+  }
+  async create3(code, b) {
+    const rally = cleanRally(b.rally), parte = cleanParte(b.parte, rally && rally.etapas.length);
+    if (!rally || !parte) return { status: 400, body: { error: 'bad_rally' } };
+    const now = this.now(), token = hex(crypto.getRandomValues(new Uint8Array(16)));
+    const r = { v: 3, code, tokenHash: await sha(token), createdAt: now, last: now, rally, parte, publicado: b.publicado === true, run: null, done: [], subs: [] };
+    if (okSub(b.sub)) r.subs.push({ endpoint: b.sub.endpoint, keys: b.sub.keys });
+    // si el anfitrión ya había empezado una etapa sin conexión, se crea con ella
+    if (b.etapa) { const e = this.startStage(r, b.etapa, now); if (e) return e; }
+    await this.put(r); await this.schedule3(r);
+    return { status: 200, body: { ...this.pub3(r), token } };
+  }
+  // Empieza la etapa n (devuelve un error o null). «at» = hora del servidor en que se pulsó (reintentos sin conexión).
+  startStage(r, e, now) {
+    const n = e && e.n, d = e && e.durationMs, ev = e && e.events;
+    if (!Number.isInteger(n) || n < 1 || n > r.rally.etapas.length || !Number.isFinite(d) || d <= 0 || d > MAX_MS || !Array.isArray(ev) || ev.length > 20
+      || !ev.every(x => x && str(x.id, 40) && Number.isFinite(x.at) && x.at >= 0 && x.at <= d && str(x.text, 120) && str(x.label, 60) && str(x.icon, 20) && (x.level == null || str(x.level, 10))))
+      return { status: 400, body: { error: 'bad_stage' } };
+    if ((r.run && r.run.n === n) || r.done.some(x => x.n === n)) return null; // repetido (doble toque o reintento): no cambia nada
+    if (r.run) this.endStage(r, now);
+    const at = Number.isFinite(e.elapsedMs) ? now - Math.min(Math.max(0, e.elapsedMs), d) : Number.isFinite(e.at) ? Math.min(now, Math.max(e.at, now - 24 * 3600e3)) : now;
+    const events = ev.map(x => ({ id: x.id, at: x.at, text: x.text, label: x.label, icon: x.icon, kind: 'clima', level: x.level || null, etapa: n })).sort((a, c) => a.at - c.at);
+    r.run = { n, startTs: at, durationMs: d, pausedTotal: 0, pausedAt: null, events, sent: 0 };
+    r.publicado = true; // al empezar una etapa el parte queda bloqueado
+    const el = now - at;
+    while (r.run.sent < events.length && events[r.run.sent].at < el - LATE) r.run.sent++;
+    return null;
+  }
+  endStage(r, now) { if (r.run) { r.done.push({ n: r.run.n, durationMs: r.run.durationMs, events: r.run.events, fin: now }); r.run = null; } }
+  async act3(r, act, b) {
+    const now = this.now();
+    if (act === 'join' || act === 'leave') {
+      if (act === 'join' && b.v !== 3) return { status: 404, body: { error: 'gone' } }; // un móvil 2.0 no puede seguir un rally 3.0
+      if (!okSub(b.sub)) return act === 'join' ? { status: 200, body: this.pub3(r) } : { status: 400, body: { error: 'bad_sub' } };
+      r.subs = r.subs.filter(s => s.endpoint !== b.sub.endpoint);
+      if (act === 'join') { if (r.subs.length >= MAX_SUBS) return { status: 429, body: { ...this.pub3(r), error: 'full' } }; r.subs.push({ endpoint: b.sub.endpoint, keys: b.sub.keys }); }
+      r.last = now; await this.put(r); await this.schedule3(r); return { status: 200, body: this.pub3(r) };
+    }
+    if (typeof b.token !== 'string' || await sha(b.token) !== r.tokenHash) return { status: 403, body: { error: 'forbidden' } };
+    if (act === 'finish') { await this.wipe(); return { status: 200, body: { finished: true } }; }
+    const run = r.run, at = Number.isFinite(b.at) ? Math.min(now, Math.max(b.at, run ? run.startTs : r.createdAt)) : now;
+    if (act === 'parte') {
+      const parte = cleanParte(b.parte, r.rally.etapas.length);
+      if (!parte) return { status: 400, body: { error: 'bad_parte' } };
+      if (r.publicado && JSON.stringify(parte) !== JSON.stringify(r.parte)) return { status: 409, body: { ...this.pub3(r), error: 'publicado' } };
+      r.parte = parte; if (b.publicado === true) r.publicado = true;
+    } else if (act === 'etapa') {
+      const e = this.startStage(r, b, now); if (e) return e;
+    } else if (act === 'fin-etapa') {
+      if (run && run.n === b.n) this.endStage(r, now);
+    } else if (act === 'pause' || act === 'resume') {
+      if (!run) return { status: 409, body: { ...this.pub3(r), error: 'sin_etapa' } };
+      if (act === 'pause' && !run.pausedAt) run.pausedAt = at;
+      if (act === 'resume' && run.pausedAt) { run.pausedTotal += Math.max(0, at - run.pausedAt); run.pausedAt = null; }
+    }
+    r.last = now; await this.put(r); await this.schedule3(r);
+    return { status: 200, body: this.pub3(r) };
+  }
+  async schedule3(r) {
+    const cand = [r.last + D7], run = r.run;
+    if (run && !run.pausedAt && run.sent < run.events.length) cand.push(run.startTs + run.pausedTotal + run.events[run.sent].at);
+    await this.ctx.storage.setAlarm(Math.max(this.now() + 50, Math.min(...cand)));
+  }
+  async alarm3(r) {
+    const now = this.now();
+    if (now >= r.last + D7) return this.wipe();
+    const run = r.run, due = [];
+    if (run && !run.pausedAt) while (run.sent < run.events.length && run.events[run.sent].at <= this.elapsed(run, now) + 500) due.push(run.events[run.sent++]);
+    if (due.length) r.subs = await this.send(r, due);
+    await this.put(r); await this.schedule3(r);
+  }
   async wipe() { await this.ctx.storage.deleteAlarm(); await this.ctx.storage.deleteAll(); }
   // Próximo despertador: siguiente evento (si no está en pausa), el final del rally + margen, o la caducidad de 24 h.
   async schedule(r) {
+    if (r.v === 3) return this.schedule3(r);
     const exp = r.createdAt + H24, cand = [exp];
     if (!r.pausedAt) {
       if (r.sent < r.events.length) cand.push(r.startTs + r.pausedTotal + r.events[r.sent].at);
@@ -111,6 +212,7 @@ export class Rally extends DurableObject {
   }
   async alarm() {
     const r = await this.load(); if (!r) return;
+    if (r.v === 3) return this.alarm3(r);
     const now = this.now();
     if (now >= r.createdAt + H24 || (!r.pausedAt && this.elapsed(r, now) >= r.durationMs + GRACE)) return this.wipe(); // borrado automático
     const due = [];
@@ -123,7 +225,7 @@ export class Rally extends DurableObject {
     const vapid = this.vapid || (this.vapid = { key: await importVapid(this.env.VAPID_PUBLIC, this.env.VAPID_PRIVATE), pub: this.env.VAPID_PUBLIC, subject: this.env.VAPID_SUBJECT || 'mailto:eventos@example.invalid' });
     const last = due.at(-1), multi = due.length > 1;
     const payload = JSON.stringify({ code: r.code, ids: due.map(e => e.id), kind: multi ? 'multi' : last.kind,
-      title: multi ? due.length + ' eventos: ' + due.map(e => e.text).join(', ') : last.text, at: last.at });
+      title: multi ? due.length + ' eventos: ' + due.map(e => e.text).join(', ') : last.text, at: last.at, etapa: last.etapa });
     const cache = new Map();
     const res = await Promise.all(r.subs.map(async s => {
       try { const resp = await (this.fetchPush || fetch)(await buildPush(s, payload, vapid, cache)); return [404, 410].includes(resp.status) ? null : s; }
