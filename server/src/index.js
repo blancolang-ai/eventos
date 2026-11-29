@@ -41,6 +41,7 @@ function cleanRally(x) {
   if (!etapas.every(Boolean) || nsec > 20 || ntr > 60) return null;
   return { nombre: x.nombre, etapas };
 }
+const cleanTramos = t => Array.isArray(t) && t.length >= 1 && t.length <= 3 && t.every(x => x && ['A', 'B', 'C'].includes(x.t) && ['baja', 'media', 'alta'].includes(x.nivel)) ? t.map(x => ({ t: x.t, nivel: x.nivel })) : undefined;
 const okSeed = v => Number.isSafeInteger(v);
 const cleanParte = (p, n) => Array.isArray(p) && p.length === n && p.every(v => Number.isInteger(v) && v >= 0 && v <= 100) ? p.slice() : null;
 
@@ -161,7 +162,7 @@ export class Rally extends DurableObject {
     const at = waiting ? now
       : Number.isFinite(e.elapsedMs) ? now - Math.min(Math.max(0, e.elapsedMs), d)
       : Number.isFinite(e.at) ? Math.min(now, Math.max(e.at, now - 24 * 3600e3)) : now;
-    const events = ev.map(x => ({ id: x.id, at: x.at, text: x.text, label: x.label, icon: x.icon, kind: 'clima', level: x.level || null, etapa: n })).sort((a, c) => a.at - c.at);
+    const events = ev.map(x => ({ id: x.id, at: x.at, text: x.text, label: x.label, icon: x.icon, kind: 'clima', level: x.level || null, etapa: n, tramos: cleanTramos(x.tramos) })).sort((a, c) => a.at - c.at);
     r.run = { n, startTs: at, durationMs: d, pausedTotal: 0, pausedAt: null, events, sent: 0, waiting };
     r.publicado = true; // al empezar una etapa el parte queda bloqueado
     if (!waiting) {
@@ -177,7 +178,12 @@ export class Rally extends DurableObject {
     while (run.sent < run.events.length && run.events[run.sent].at === 0) due.push(run.events[run.sent++]);
     if (due.length) r.subs = await this.send(r, due);
   }
-  endStage(r, now) { if (r.run) { r.done.push({ n: r.run.n, durationMs: r.run.durationMs, events: r.run.events, fin: now }); r.run = null; } }
+  // Al terminar una etapa, al historial solo van las nevadas que de verdad cayeron (según el crono): las del plan que aún no tocaban se descartan.
+  endStage(r, now) {
+    const run = r.run; if (!run) return;
+    const el = run.waiting ? 0 : this.elapsed(run, now);
+    r.done.push({ n: run.n, durationMs: run.durationMs, events: run.events.filter(e => e.at <= el), fin: now }); r.run = null;
+  }
   async act3(r, act, b) {
     const now = this.now();
     if (act === 'join' || act === 'leave') {

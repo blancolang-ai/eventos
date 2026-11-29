@@ -64,7 +64,7 @@ test('varios móviles: los dos tienen el control completo (parte, etapa, arranca
   await expect.poll(() => page.evaluate(() => !!window.Eventos.state.run), { timeout: 8000 }).toBe(true);
   for (const s of ['#pauseBtn', '#endStageBtn']) await expect(page.locator(s)).toBeVisible();
   if (R0.run.waiting) {
-    await expect(page.locator('#current .ctext')).toContainText(/Nieve tramos? [ABC]\./, { timeout: 8000 });
+    await expect(page.locator('#current .ctext .tl').first()).toBeVisible({ timeout: 8000 });
     await expect(page.locator('#elapsed')).toHaveText('00:00:00');
     await expect(page.locator('#goBtn')).toBeVisible(); await expect(g.locator('#goBtn')).toBeVisible();
     await page.click('#goBtn'); // arranca el ORGANIZADOR, aunque empezara el invitado
@@ -171,9 +171,9 @@ test('nieve al comienzo: el dispositivo unido ve el crono parado, tiene «Arranc
   const code = await host(page, SEEDS.inicio2);
   const { ctx, g } = await guest(browser, ti, code);
   await startStage(page, { h: 0, m: 3, go: false });
-  await expect(page.locator('#current .ctext')).toContainText(/Nieve tramos? [ABC]\./);
+  await expect(page.locator('#current .ctext .tl').first()).toBeVisible();
   await expect(page.locator('#elapsed')).toHaveText('00:00:00');
-  await expect(g.locator('#current .ctext')).toContainText(/Nieve tramos? [ABC]\./, { timeout: 8000 });
+  await expect(g.locator('#current .ctext .tl').first()).toBeVisible({ timeout: 8000 });
   await expect(g.locator('#elapsed')).toHaveText('00:00:00');
   await expect(g.locator('#goBtn')).toBeVisible();
   await g.waitForTimeout(1500);
@@ -182,6 +182,42 @@ test('nieve al comienzo: el dispositivo unido ve el crono parado, tiene «Arranc
   await expect.poll(async () => page.evaluate(() => window.Eventos.state.run && !window.Eventos.state.run.waiting), { timeout: 8000 }).toBeTruthy();
   await expect.poll(async () => Math.abs(await secs(g) - await secs(page)), { timeout: 8000 }).toBeLessThanOrEqual(2);
   await ctx.close();
+});
+
+test('REGRESIÓN 3.3.1: al finalizar la etapa el historial solo muestra las nevadas que ya habían caído (no las futuras del plan), sin duplicados, en todos los móviles', async ({ page, browser, request }, ti) => {
+  const code = await host(page, SEEDS.secoLuego);
+  const { ctx, g } = await guest(browser, ti, code);
+  await startStage(page, { h: 1, m: 0 });                       // no nieva al comienzo; la 1.ª nevada cae pasados ≥ 2 min
+  const plan = await page.evaluate(() => window.Eventos.state.run.plan);
+  expect(plan.length).toBeGreaterThan(0); expect(plan[0].at).toBeGreaterThan(60e3);
+  await expect.poll(() => g.evaluate(() => !!window.Eventos.state.run), { timeout: 8000 }).toBe(true);
+  await expect(page.locator('#history li.empty')).toBeVisible();
+  page.once('dialog', d => d.accept()); await page.click('#endStageBtn');   // finalizar antes de que caiga ninguna
+  await expect(page.locator('#etapas > li').first()).toContainText('terminada');
+  await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 8000 });
+  for (const p of [page, g]) {
+    await expect(p.locator('#history li.empty')).toBeVisible(); await expect(p.locator('#history li')).toHaveCount(1);
+    expect(await p.evaluate(() => window.Eventos.state.done.flatMap(d => d.events).length + (window.Eventos.state.run ? window.Eventos.state.run.events.length : 0))).toBe(0);
+  }
+  const st = await (await request.get(`${API}/rally/${code}`)).json();
+  expect(st.done).toHaveLength(1); expect(st.done[0].events).toHaveLength(0); // el servidor tampoco guarda las que no llegaron a caer
+  // refrescar el estado desde el servidor (otro sondeo) sigue sin inventar nevadas
+  await page.waitForTimeout(2500); await expect(page.locator('#history li.empty')).toBeVisible(); await expect(g.locator('#history li.empty')).toBeVisible();
+  await ctx.close();
+  const token = await page.evaluate(() => window.Eventos.state.sync.token); await request.post(`${API}/rally/${code}/finish`, { data: { token } });
+});
+
+test('REGRESIÓN 3.3.1: nieve al comienzo + finalizar enseguida: solo la del comienzo en el historial, una sola vez, en todos los móviles', async ({ page, browser, request }, ti) => {
+  const code = await host(page, SEEDS.inicio2);
+  const { ctx, g } = await guest(browser, ti, code);
+  await startStage(page, { h: 0, m: 30 });
+  await expect(page.locator('#history li')).toHaveCount(1);
+  page.once('dialog', d => d.accept()); await page.click('#endStageBtn');
+  await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 8000 });
+  for (const p of [page, g]) { await expect(p.locator('#history li')).toHaveCount(1); await expect(p.locator('#history li').first()).toContainText('E1'); }
+  expect((await (await request.get(`${API}/rally/${code}`)).json()).done[0].events.map(e => e.at)).toEqual([0]);
+  await ctx.close();
+  const token = await page.evaluate(() => window.Eventos.state.sync.token); await request.post(`${API}/rally/${code}/finish`, { data: { token } });
 });
 
 test('código de un rally de la versión 2.0: aviso claro para abrir /v2/; código erróneo o inexistente', async ({ page, request }) => {
@@ -247,14 +283,14 @@ test('service worker: muestra el push con la etiqueta de la app, avisa a la app 
     const self = { addEventListener: (t, f) => { h[t] = f; }, registration: { scope: 'https://x/eventos/', getNotifications: async () => prev ? [{}] : [], showNotification: async (t, o) => shown.push({ t, ...o }) },
       clients: { matchAll: async () => visible === null ? [] : [{ visibilityState: visible ? 'visible' : 'hidden', postMessage: m => msgs.push(m) }] } };
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8'), { self, caches: {}, location: { origin: 'x', href: 'https://x/eventos/sw.js' }, Request: class {}, fetch: () => {}, URL });
-    let p; h.push({ data: { json: () => data || ({ code: 'ABCDEF', ids: ['s2e1', 's2e2'], kind: 'clima', title: 'Etapa 2 (Lunes): Nieve tramos A. Media + C. Baja', at: 65000, etapa: 2 }) }, waitUntil: x => { p = x; } });
+    let p; h.push({ data: { json: () => data || ({ code: 'ABCDEF', ids: ['s2e1', 's2e2'], kind: 'clima', title: 'Etapa 2 (Lunes): A ❄❄ · C ❄', at: 65000, etapa: 2 }) }, waitUntil: x => { p = x; } });
     await p; return { shown, msgs };
   };
   const closed = await run({ visible: null, prev: false });
   expect(closed.shown).toHaveLength(1);
-  expect(closed.shown[0]).toMatchObject({ t: '❄ Etapa 2 (Lunes): Nieve tramos A. Media + C. Baja', tag: 'ev-ABCDEF-s2e2', body: 'Etapa 2 · 00:01:05', silent: false, renotify: true, vibrate: [400, 150, 400, 150, 800] });
-  const start = await run({ visible: null, prev: false, data: { code: 'ABCDEF', ids: ['s1e1'], kind: 'clima', title: 'Etapa 1 (Viernes): Nieve tramo B. Baja al comienzo', at: 0, etapa: 1 } });
-  expect(start.shown[0]).toMatchObject({ t: '❄ Comienzo etapa 1 · Nieve tramo B. Baja', tag: 'ev-ABCDEF-s1e1', body: 'Etapa 1 · al comienzo', vibrate: [200, 120, 200] });
+  expect(closed.shown[0]).toMatchObject({ t: '❄ Etapa 2 (Lunes): A ❄❄ · C ❄', tag: 'ev-ABCDEF-s2e2', body: 'Etapa 2 · 00:01:05', silent: false, renotify: true, vibrate: [400, 150, 400, 150, 800] });
+  const start = await run({ visible: null, prev: false, data: { code: 'ABCDEF', ids: ['s1e1'], kind: 'clima', title: 'Etapa 1 (Viernes): B ❄ al comienzo', at: 0, etapa: 1 } });
+  expect(start.shown[0]).toMatchObject({ t: '❄ Comienzo etapa 1 · B ❄', tag: 'ev-ABCDEF-s1e1', body: 'Etapa 1 · al comienzo', vibrate: [200, 120, 200] });
   const open = await run({ visible: true, prev: false });
   expect(open.msgs).toEqual([{ type: 'push', ids: ['s2e1', 's2e2'], code: 'ABCDEF' }]);
   expect(open.shown[0]).toMatchObject({ tag: 'ev-ABCDEF-s2e2', silent: true });

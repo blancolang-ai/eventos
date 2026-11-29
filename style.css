@@ -161,7 +161,7 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .current[data-nivel=alta]{background:linear-gradient(160deg,#7a2218,#3a1210);border-color:#ff5a3c}
 .current[data-nivel=alta] .ctext{color:#ffe8e4}
 .current[data-nivel=media] .ctext{color:#fff4cc}
-.stagelog{list-style:none;margin:10px 0 0;padding:0;max-height:7.2em;overflow:hidden}
+.stagelog{list-style:none;margin:10px 0 0;padding:0;max-height:13em;overflow:hidden}
 .stagelog li{display:flex;justify-content:space-between;gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--line);font-size:.95rem}
 .stagelog li:last-child{border-bottom:0}
 .stagelog time{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
@@ -181,3 +181,17 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 #startNeedPub{text-align:center;margin:8px 0 0;color:var(--warn);font-weight:700}
 
 #shareParteBtn{grid-column:1/-1}
+
+/* 3.3.1: aviso de nevada = una línea por tramo (letra + copos). La parte izquierda (hora, icono, color) no cambia. */
+.tl{display:flex;align-items:baseline;gap:.45em;line-height:1.25}
+.tlt{font-weight:800;min-width:1.1em;text-align:center}
+.tlf{letter-spacing:.08em;white-space:nowrap}
+.tl-baja .tlf{color:var(--ice)}.tl-media .tlf{color:var(--warn)}.tl-alta .tlf{color:var(--alert)}
+.ctext .tl{justify-content:center;font-size:2.1rem;text-transform:none}
+.ctext .tl .tlf{color:inherit}
+.current .ctime{min-height:1.3em}
+.stagelog .lv{display:flex;flex-direction:column;align-items:flex-start;font-size:1.05rem}
+.stagelog li{align-items:flex-start}
+.history .hl{display:flex;flex-direction:column;gap:1px;font-weight:600}
+.history li{align-items:flex-start}
+.history .hi{margin-top:2px}

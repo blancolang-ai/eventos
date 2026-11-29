@@ -1,4 +1,4 @@
-/* Eventos 3.3.0 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
+/* Eventos 3.3.1 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
  * Parte: % de nieve por etapa (múltiplos de 10, de 10 a 90; 0 % = no nieva nunca).
  * Cuatro sorteos independientes por etapa (semilla del rally + nº de etapa):
  *   1) ¿nieva justo al empezar? probabilidad = % del parte × START_SNOW_FACTOR (0.5), así 20 % → 10 %, 50 % → 25 %, 90 % → 45 %; 0 % → nunca;
@@ -54,6 +54,9 @@ var EventosModelo = (function () {
     if (tr.every(function (t) { return t.nivel === tr[0].nivel; })) return 'Nieve tramos ' + ls.slice(0, -1).join(', ') + ' y ' + ls[ls.length - 1] + '. ' + CAP[tr[0].nivel];
     return 'Nieve tramos ' + tr.map(function (t) { return t.t + '. ' + CAP[t.nivel]; }).join(' + ');
   }
+  // 3.3.1: copos por intensidad (baja ❄, media ❄❄, alta ❄❄❄) y texto compacto «A ❄❄ · C ❄» (notificaciones y texto plano).
+  function copos(nivel) { return new Array(Math.max(0, rango(nivel)) + 2).join('\u2744'); }
+  function compacto(tr) { return tr.map(function (t) { return t.t + ' ' + copos(t.nivel); }).join(' \u00b7 '); }
   // Resultado de la etapa n (1, 2…) con probabilidad p (%). Fracciones de la duración (0 = justo al empezar).
   // secs = nº de tramos de cada sección de la etapa, en orden (opcional; por defecto dos secciones de 3 tramos).
   function etapa(seed, n, p, secs) {
@@ -77,10 +80,10 @@ var EventosModelo = (function () {
     var nevadas = [], fs = (ini ? [0] : []).concat(fr);
     fs.forEach(function (f, idx) {
       var sec = f === 0 ? 0 : Math.min(Math.floor(f * secs.length), secs.length - 1), tr = tramos(seed, n, idx, secs[sec]);
-      nevadas.push({ f: f, seccion: sec, tramos: tr, nivel: maximo(tr), texto: texto(tr) });
+      nevadas.push({ f: f, seccion: sec, tramos: tr, nivel: maximo(tr), texto: texto(tr), compacto: compacto(tr) });
     });
     return { nieve: true, inicio: ini ? nevadas[0].nivel : null, nevadas: nevadas };
   }
-  return { rng: rng, mix: mix, parte: parte, etapa: etapa, tramos: tramos, texto: texto, LETRAS: LETRAS, banda: banda, nuevaSemilla: nuevaSemilla, NIVELES: NIVELES, BANDAS: BANDAS, INTENSIDAD: INTENSIDAD, START_SNOW_FACTOR: START_SNOW_FACTOR, MIN_SEP: MIN_SEP };
+  return { rng: rng, mix: mix, parte: parte, etapa: etapa, tramos: tramos, texto: texto, compacto: compacto, copos: copos, LETRAS: LETRAS, banda: banda, nuevaSemilla: nuevaSemilla, NIVELES: NIVELES, BANDAS: BANDAS, INTENSIDAD: INTENSIDAD, START_SNOW_FACTOR: START_SNOW_FACTOR, MIN_SEP: MIN_SEP };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = EventosModelo;

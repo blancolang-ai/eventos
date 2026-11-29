@@ -278,3 +278,35 @@ test('API 3.2: cualquier dispositivo con el código controla el rally; acciones 
   assert.equal(os.run.n, 1); assert.equal(os.seed, null);
   await post(`/rally/${old.code}/finish`, { token: old.token });
 });
+
+test('API 3.3.1: al finalizar la etapa, al historial (done) solo van las nevadas que ya habían caído según el crono', async () => {
+  const c = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], publicado: true })).json();
+  const U = a => `/rally/${c.code}/${a}`;
+  // sin nevadas todavía: nada en el historial
+  await post(U('etapa'), { n: 1, durationMs: 600e3, events: [nev('s1e1', 60e3), nev('s1e2', 120e3)] });
+  let st = await (await post(U('fin-etapa'), { n: 1 })).json();
+  assert.deepEqual(st.done.map(d => [d.n, d.events.map(e => e.id)]), [[1, []]]);
+  // nieve al comienzo en espera + finalizar: solo la del comienzo
+  st = await (await post(U('etapa'), { n: 2, durationMs: 600e3, waiting: true, events: [nev('s2e1', 0, 2, 'baja'), nev('s2e2', 1000, 2), nev('s2e3', 90e3, 2)] })).json();
+  st = await (await post(U('fin-etapa'), { n: 2 })).json();
+  assert.deepEqual(st.done.map(d => [d.n, d.events.map(e => e.id)]), [[1, []], [2, ['s2e1']]]);
+  await post(`/rally/${c.code}/finish`, { token: c.token });
+  // en marcha 2,5 s: las que ya tocaban (0 y 1 s) sí, la de 90 s no
+  const d = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], publicado: true })).json();
+  await post(`/rally/${d.code}/etapa`, { n: 1, durationMs: 600e3, events: [nev('s1e1', 0), nev('s1e2', 1000), nev('s1e3', 90e3)] });
+  await wait(2500);
+  const f = await (await post(`/rally/${d.code}/fin-etapa`, { n: 1 })).json();
+  assert.deepEqual(f.done[0].events.map(e => e.id), ['s1e1', 's1e2']);
+  await post(`/rally/${d.code}/finish`, { token: d.token });
+});
+
+test('API 3.3.1: los tramos de cada nevada se conservan y se limpian (solo A/B/C, 1–3, intensidad válida); sin tramos (3.3.0) sigue igual', async () => {
+  const c = await (await post('/rally', { v: 3, rally: rally3, parte: [50, 10], publicado: true })).json();
+  const U = a => `/rally/${c.code}/${a}`;
+  const tr = [{ t: 'A', nivel: 'media', extra: 'x' }, { t: 'C', nivel: 'baja' }];
+  const st = await (await post(U('etapa'), { n: 1, durationMs: 600e3, events: [{ ...nev('s1e1', 0), tramos: tr }, { ...nev('s1e2', 1000), tramos: [{ t: 'Z', nivel: 'alta' }] }, nev('s1e3', 2000), { ...nev('s1e4', 3000), tramos: [] }] })).json();
+  assert.deepEqual(st.run.events.map(e => e.tramos), [[{ t: 'A', nivel: 'media' }, { t: 'C', nivel: 'baja' }], undefined, undefined, undefined]);
+  const g = await (await fetch(`${API}/rally/${c.code}`)).json();
+  assert.deepEqual(g.run.events[0].tramos, [{ t: 'A', nivel: 'media' }, { t: 'C', nivel: 'baja' }]);
+  await post(`/rally/${c.code}/finish`, { token: c.token });
+});

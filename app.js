@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.3: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.3.1: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
@@ -70,8 +70,8 @@ function publish() {
 // Plan de la etapa n: determinista (semilla del rally + nº de etapa). La duración solo escala los momentos.
 function stagePlan(n, durationMs) {
   const e = etapaOf(n), res = M.etapa(R.seed, n, R.parte[n - 1], e.secciones.map(s => s.tramos.length)); // 3.3: las nevadas caen en tramos A/B/C de la sección en curso
-  const plan = res.nevadas.map((x, i) => ({ id: `s${n}e${i + 1}`, at: Math.round(x.f * durationMs), level: x.nivel, label: x.texto, icon: 'snow', kind: 'clima', etapa: n,
-    tramos: x.tramos, text: `Etapa ${n} (${e.corto}): ${x.texto}` + (x.f === 0 ? ' al comienzo' : '') }));
+  const plan = res.nevadas.map((x, i) => ({ id: `s${n}e${i + 1}`, at: Math.round(x.f * durationMs), level: x.nivel, label: x.compacto, icon: 'snow', kind: 'clima', etapa: n,
+    tramos: x.tramos, text: `Etapa ${n} (${e.corto}): ${x.compacto}` + (x.f === 0 ? ' al comienzo' : '') }));
   return { plan, inicio: res.inicio };
 }
 function archiveRun() { if (R && R.run) { const r = R.run; R.done.push({ n: r.n, durationMs: r.durationMs, events: r.events, inicio: r.inicio }); R.run = null; } }
@@ -126,6 +126,32 @@ function parteText() {
   });
   return `❄️ Parte meteorológico · ${R.rally.nombre}\n` + lines.join('\n');
 }
+
+// ===== Aviso de nevada: una línea por tramo («A ❄❄»), copos según la intensidad =====
+const NIVELES = ['baja', 'media', 'alta'];
+const okTramos = t => Array.isArray(t) && t.length >= 1 && t.length <= 3 && t.every(x => x && 'ABC'.includes(x.t) && x.t.length === 1 && NIVELES.includes(x.nivel));
+// Tramos de un aviso: los que trae, o (avisos de otras versiones) los que se leen del texto: «A ❄❄ · C ❄» o «Nieve tramos A. Media + C. Baja».
+function tramosOf(ev) {
+  if (!ev) return null;
+  if (okTramos(ev.tramos)) return ev.tramos;
+  const lab = String(ev.label || ''), out = [];
+  for (const m of lab.matchAll(/([ABC]) (❄{1,3})(?= · |$)/g)) out.push({ t: m[1], nivel: NIVELES[m[2].length - 1] });
+  if (out.length && out.length === lab.split(' · ').length) return out;                                  // «A ❄❄ · C ❄»
+  const g = lab.match(/^Nieve tramos? ([ABC](?:, [ABC])*(?: y [ABC])?)\. (Baja|Media|Alta)$/);            // «Nieve tramos A, B y C. Alta»
+  if (g) return g[1].match(/[ABC]/g).map(t => ({ t, nivel: g[2].toLowerCase() }));
+  const mix = lab.startsWith('Nieve tramos ') ? lab.slice(13).split(' + ').map(x => x.match(/^([ABC])\. (Baja|Media|Alta)$/)) : [];   // «Nieve tramos A. Media + C. Baja»
+  if (mix.length > 1 && mix.every(Boolean)) return mix.map(m => ({ t: m[1], nivel: m[2].toLowerCase() }));
+  return null;
+}
+const flakesOf = nivel => M.copos(nivel);
+// HTML de la parte derecha: una línea por tramo (letra + copos; el texto «intensidad X» solo para lectores de pantalla). Sin tramos: el texto tal cual.
+function tramosHTML(ev) {
+  const tr = tramosOf(ev);
+  if (!tr) return esc(ev && (ev.label || ev.text));
+  return tr.map(t => `<span class="tl tl-${t.nivel}"><b class="tlt">${t.t}</b><span class="tlf" aria-hidden="true">${flakesOf(t.nivel)}</span><span class="vh"> intensidad ${t.nivel}</span></span>`).join('');
+}
+// Texto largo (para lectores de pantalla y mensajes ocultos).
+const tramosLargo = ev => { const tr = tramosOf(ev); return tr ? M.texto(tr) : (ev && ev.label) || ''; };
 
 // ===== Alertas =====
 let audioCtx = null, wakeLock = null;
@@ -192,7 +218,7 @@ function alertEvents(evs) {
   if (!evs.length) return;
   alarm();
   if (navigator.vibrate) navigator.vibrate(VIB_SNOW);
-  notify(evs.length > 1 ? { ...evs.at(-1), text: evs.length + ' nevadas: ' + evs.map(e => e.label).join(', '), at: evs.at(-1).at } : evs[0]);
+  notify(evs.length > 1 ? { ...evs.at(-1), text: evs.length + ' nevadas: ' + evs.map(e => e.label).join(' | '), at: evs.at(-1).at } : evs[0]);
   flashCurrent();
 }
 async function setWake(on) {
@@ -289,7 +315,9 @@ function adoptState(j, first) {
   R.rally = validRally(j.rally) ? { ...j.rally, etapas: j.rally.etapas.map((e, i) => ({ ...e, n: i + 1 })) } : R.rally;
   if (Number.isSafeInteger(j.seed)) R.seed = j.seed;
   R.parte = Array.isArray(j.parte) ? j.parte : R.parte; R.publicado = !!j.publicado;
-  R.done = (j.done || []).map(d => ({ n: d.n, durationMs: d.durationMs, events: d.events || [], inicio: ((d.events || [])[0] || {}).at === 0 ? d.events[0].level : null }));
+  // Las nevadas de una etapa ya vista aquí se conservan tal como cayeron en este dispositivo (nunca el plan entero del servidor).
+  const prev = R.done, mine = n => R.run && R.run.n === n ? R.run.events : (prev.find(x => x.n === n) || {}).events;
+  R.done = (j.done || []).map(d => { const ev = mine(d.n) || d.events || []; return { n: d.n, durationMs: d.durationMs, events: ev, inicio: (ev[0] || {}).at === 0 ? ev[0].level : null }; });
   const jr = j.run;
   if (!jr) { if (R.run && !R.run.finished) { R.run.finished = true; R.run.pausedAt = null; } return; } // otro dispositivo la finalizó
   const waiting = !!jr.waiting;
@@ -449,16 +477,17 @@ function render() {
     $('#elapsed').textContent = fmt(el);
     $('#pausedTag').classList.toggle('hidden', !run.pausedAt || run.waiting || run.finished);
     $('#waitTag').classList.toggle('hidden', !run.waiting);
-    const cardTxt = run.finished ? 'Etapa terminada' : run.waiting && run.inicio ? ((run.plan[0] || {}).label || 'Nieve') : last ? `${last.label} · ${ago(now - eventAt(run, last))}` : 'No nieva al comienzo';
-    setText($('#startRes'), run.inicio ? `Comienzo de etapa: ${(run.plan[0] || {}).label || 'Nieve'}` : 'Comienzo de etapa: NO NIEVA');
+    const showEv = run.finished ? null : run.waiting && run.inicio ? run.plan[0] : last;
+    const cardHTML = run.finished ? 'Etapa terminada' : showEv ? tramosHTML(showEv) : 'No nieva al comienzo';
+    setText($('#startRes'), run.inicio ? `Comienzo de etapa: ${tramosLargo(run.plan[0])}` : 'Comienzo de etapa: NO NIEVA');
     $('#startRes').dataset.nieve = run.inicio ? '1' : '0';
     const nivel = run.finished ? '' : (last && last.level) || (run.waiting && run.inicio) || '';
     $('#current').dataset.nivel = nivel;
     setHTML($('#current .cicon'), ic(run.finished ? 'finish' : (last || (run.waiting && run.inicio)) ? 'snow' : 'road'));
-    setText($('#current .ctext'), cardTxt);
-    setText($('#current .ctime'), '');
-    const log = (run.events || []).slice().reverse().slice(0, 4).map(e =>
-      `<li><time>${e.at === 0 ? 'al comienzo' : fmt(e.at)}</time><span class="lv lv-${esc(e.level || '')}">${esc(e.label)}</span></li>`).join('');
+    setHTML($('#current .ctext'), cardHTML);
+    setText($('#current .ctime'), !run.finished && !run.waiting && last ? ago(now - eventAt(run, last)) : '');
+    const log = (run.events || []).slice().reverse().slice(0, 3).map(e =>
+      `<li><time>${e.at === 0 ? 'al comienzo' : fmt(e.at)}</time><span class="lv lv-${esc(e.level || '')}">${tramosHTML(e)}</span></li>`).join('');
     setHTML($('#stageLog'), log);
     $('#goBtn').classList.toggle('hidden', !run.waiting || run.finished);
     $('#pauseBtn').textContent = run.pausedAt ? 'Reanudar' : 'Pausa';
@@ -481,8 +510,8 @@ function render() {
   $('#publishBtn').classList.toggle('hidden', R.publicado);
   setHTML($('#etapas'), etapasHTML(R.rally.etapas, null, true));
   // historial de todas las etapas (lo más reciente arriba)
-  const all = R.done.flatMap(d => d.events).concat(run ? run.events : []);
-  const hh = all.slice().reverse().map(e => `<li><time>E${e.etapa} ${fmt(e.at)}</time><span class="hi">${ic('snow')}</span><span>${esc(e.text)}</span></li>`).join('');
+  const all = R.done.filter(d => !(run && run.n === d.n)).flatMap(d => d.events).concat(run ? run.events : []); // la etapa en pantalla no se cuenta dos veces
+  const hh = all.slice().reverse().map(e => `<li><time>E${e.etapa} ${fmt(e.at)}</time><span class="hi">${ic('snow')}</span><span class="hl">${tramosHTML(e)}</span></li>`).join('');
   setHTML($('#history'), hh || '<li class="empty">Sin nevadas todavía</li>');
   $('#notifBtn').classList.toggle('hidden', !('Notification' in window) || Notification.permission !== 'default' || (isIOS() && !isStandalone()));
 }
@@ -649,7 +678,7 @@ function init() {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
   }
 }
-window.Eventos = { esc, notifStatus, get state() { return R; }, raceElapsed, catchUp, pause, resume, startStage, arrancarEtapa, endStage, reroll, publish, parteText, stagePlan, nextEtapa, get API() { return API; }, fmtCode, pushActive, validState, ago, get sounds() { return sounds.slice(); }, clearSounds() { sounds.length = 0; }, chime, alarm };
+window.Eventos = { esc, notifStatus, get state() { return R; }, raceElapsed, catchUp, tramosOf, tramosHTML, pause, resume, startStage, arrancarEtapa, endStage, reroll, publish, parteText, stagePlan, nextEtapa, get API() { return API; }, fmtCode, pushActive, validState, ago, get sounds() { return sounds.slice(); }, clearSounds() { sounds.length = 0; }, chime, alarm };
 init();
 
 // ---------- sin zoom (pellizco y doble toque) ----------

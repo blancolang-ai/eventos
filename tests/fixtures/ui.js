@@ -50,4 +50,7 @@ const SEEDS = {
   segunda: findSeed(e => e.nevadas.some(x => x.f > 0.6) && e.nevadas.some(x => x.f > 0 && x.f < 0.45)),
   secoLuego: findSeed(e => e.nieve && !e.inicio && e.nevadas[0].f >= 0.04 && e.nevadas[0].f < 0.17)
 };
-module.exports = { prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx };
+// Líneas «A ❄❄» (letra + copos) de un aviso: una por tramo, de la tarjeta, la lista o el historial.
+const lines = async loc => loc.locator('.tl').evaluateAll(els => els.map(e => e.querySelector('.tlt').textContent + ' ' + e.querySelector('.tlf').textContent));
+const expLines = x => x.tramos.map(t => t.t + ' ' + M.copos(t.nivel));
+module.exports = { lines, expLines, prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx };

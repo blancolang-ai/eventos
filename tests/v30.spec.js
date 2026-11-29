@@ -1,6 +1,6 @@
-// 3.3.0: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
+// 3.3.1: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
 const { test, expect } = require('@playwright/test');
-const { prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx } = require('./fixtures/ui.js');
+const { lines, expLines, prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx } = require('./fixtures/ui.js');
 const { sheet } = require('./fixtures/excel.js');
 const MIN = 60e3;
 const accept = page => page.on('dialog', d => d.accept());
@@ -99,7 +99,7 @@ test('comienzo de etapa: 2 h por defecto; dice que NIEVA y con qué intensidad; 
   await expect(page.locator('#startLock')).toBeHidden(); // el parte ya está publicado
   await page.fill('#hours', '1'); await page.click('#startGo');
   await expect(page.locator('#startRes')).toHaveText(`Comienzo de etapa: ${res.nevadas[0].texto}`);
-  await expect(page.locator('#current .ctext')).toHaveText(res.nevadas[0].texto);
+  expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[0]));
   await expect(page.locator('#elapsed')).toHaveText('00:00:00');
   await expect(page.locator('#goBtn')).toBeVisible();
   await expect(page.locator('#waitTag')).toBeVisible();
@@ -123,9 +123,9 @@ test('comienzo de etapa: 2 h por defecto; dice que NIEVA y con qué intensidad; 
   await page.clock.runFor(10 * MIN); await expect(page.locator('#history li')).toHaveCount(1); // en pausa no nieva
   await page.click('#pauseBtn'); await page.clock.runFor(5000);
   await expect(page.locator('#history li')).toHaveCount(2);
-  await expect(page.locator('#current .ctext')).toContainText(res.nevadas[1].texto);
-  await expect(page.locator('#stageLog li').first()).toContainText(res.nevadas[1].texto);
-  await expect(page.locator('#history li').first()).toContainText(`Etapa 1 (Domingo): ${res.nevadas[1].texto}`);
+  expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[1]));
+  expect(await lines(page.locator('#stageLog li').first())).toEqual(expLines(res.nevadas[1]));
+  expect(await lines(page.locator('#history li').first())).toEqual(expLines(res.nevadas[1]));
   const st = await state(page);
   await page.reload();
   await expect(page.locator('#startRes')).toHaveText(`Comienzo de etapa: ${res.nevadas[0].texto}`);
@@ -139,15 +139,69 @@ test('tramos afectados en la app: el plan sale del modelo (semilla + etapa + nº
   await prep(page, { seed: SEEDS.segunda }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 1, m: 0, go: false });
   const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(SEEDS.segunda, 1, M.parte(SEEDS.segunda, 3)[0], [2, 1]); // sección 1: TC1, TC2; sección 2: TC3
-  expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.texto]));
-  expect(plan.every(e => /^Nieve tramos? [ABC]\b/.test(e.label) && !/ecci/i.test(e.label) && e.text === `Etapa 1 (Domingo): ${e.label}` + (e.at === 0 ? ' al comienzo' : ''))).toBe(true);
+  expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.compacto]));
+  expect(plan.every(e => /^[ABC] ❄{1,3}( · [ABC] ❄{1,3}){0,2}$/.test(e.label) && !/ecci/i.test(e.label) && e.text === `Etapa 1 (Domingo): ${e.label}` + (e.at === 0 ? ' al comienzo' : ''))).toBe(true);
   const segunda = plan.filter(e => e.at > 1800e3), primera = plan.filter(e => e.at > 0 && e.at < 1800e3);
   expect(segunda.length).toBeGreaterThan(0); expect(primera.length).toBeGreaterThan(0);
-  expect(segunda.every(e => e.tramos.length === 1 && e.tramos[0].t === 'A' && /^Nieve tramo A\. (Baja|Media|Alta)$/.test(e.label))).toBe(true); // 2.ª sección: 1 solo tramo
+  expect(segunda.every(e => e.tramos.length === 1 && e.tramos[0].t === 'A' && /^A ❄{1,3}$/.test(e.label))).toBe(true); // 2.ª sección: 1 solo tramo
   expect(primera.every(e => e.tramos.every(t => 'AB'.includes(t.t)))).toBe(true);                                                              // 1.ª sección: A y B
   expect(plan.every(e => e.level === ['baja', 'media', 'alta'][Math.max(...e.tramos.map(t => ['baja', 'media', 'alta'].indexOf(t.nivel)))])).toBe(true);
   const again = await page.evaluate(() => { const R = window.Eventos.state; return window.Eventos.stagePlan(1, R.run.durationMs).plan.map(e => e.label); });
   expect(again).toEqual(plan.map(e => e.label)); // igual al recalcular (y en todos los aparatos: misma semilla)
+});
+
+test('diseño del aviso: parte izquierda igual; a la derecha una línea por tramo con letra y copos (baja 1, media 2, alta 3); sin texto «Nieve…»', async ({ page }) => {
+  await prep(page, { seed: SEEDS.inicio2, clock: true }); await page.goto('./'); await loadRally(page);
+  const res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [2, 1]);
+  await startStage(page, { h: 1, m: 0, go: false });
+  const card = page.locator('#current .ctext');
+  expect(await lines(card)).toEqual(expLines(res.nevadas[0]));
+  expect(await card.locator('.tl').count()).toBe(res.nevadas[0].tramos.length);
+  await expect(card).not.toContainText(/Nieve tramo|Baja|Media|Alta(?!\w)/); // sin texto de «Nieve tramos… Media»
+  await expect(card.locator('.tl .tlf').first()).toHaveAttribute('aria-hidden', 'true');
+  const copos = await card.locator('.tl').evaluateAll(els => els.map(e => [e.className.match(/tl-(\w+)/)[1], e.querySelector('.tlf').textContent.length]));
+  expect(copos.every(([nivel, n]) => n === { baja: 1, media: 2, alta: 3 }[nivel])).toBe(true);
+  await page.click('#goBtn');
+  await page.clock.runFor(Math.round(res.nevadas[1].f * 3600e3) + 3000);
+  // tarjeta, lista de últimas e historial: mismas líneas; el historial conserva la hora y el icono de la izquierda
+  expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[1]));
+  expect(await lines(page.locator('#stageLog li').first())).toEqual(expLines(res.nevadas[1]));
+  expect(await lines(page.locator('#history li').first())).toEqual(expLines(res.nevadas[1]));
+  await expect(page.locator('#history li').first().locator('time')).toContainText('E1 ');
+  await expect(page.locator('#history li').first().locator('.hi svg')).toHaveCount(1);
+  await expect(page.locator('#stageLog li').first().locator('time')).toHaveText(/\d\d:\d\d:\d\d/);
+  await expect(page.locator('#history')).not.toContainText(/Nieve tramo|Etapa 1 \(Domingo\)/);
+  await expect(page.locator('#current .ctime')).toContainText('hace');
+});
+test('diseño del aviso con 3 tramos: una línea cada uno, sin desbordes en móvil ni en escritorio', async ({ page }) => {
+  const sec = (d, tcs) => [`Rally Tres. ${d}`, tcs];
+  const xl = makeXlsx({ sheets: ['Rally Tres'], bodies: { 'Rally Tres': sheet({ name: 'Rally Tres', secs: [sec('Día 1 (Mañana)', ['TC1 Uno', 'TC2 Dos', 'TC3 Tres']), sec('Día 1 (Tarde)', ['TC4 Cuatro', 'TC5 Cinco', 'TC6 Seis'])] }) } });
+  const pick = (() => { for (let s = 1; s < 200000; s++) { const e = M.etapa(s, 1, M.parte(s, 1)[0], [3, 3]); if (e.inicio && e.nevadas[0].tramos.length === 3 && new Set(e.nevadas[0].tramos.map(t => t.nivel)).size === 3) return s; } throw new Error('sin semilla'); })();
+  await prep(page, { seed: pick }); await page.goto('./'); await loadRally(page, xl.path);
+  const res = M.etapa(pick, 1, M.parte(pick, 1)[0], [3, 3]);
+  await startStage(page, { h: 1, m: 0, go: false });
+  expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[0]));
+  expect((await lines(page.locator('#current .ctext'))).length).toBe(3);
+  for (const [w, h] of [[390, 844], [1280, 800]]) {
+    await page.setViewportSize({ width: w, height: h });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const rows = await page.locator('#current .ctext .tl').evaluateAll(els => els.map(e => { const r = e.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.height)]; }));
+    expect(new Set(rows.map(r => r[0])).size).toBe(3);              // cada tramo en su propia línea
+    const box = await page.locator('#current').boundingBox(); expect(box.x).toBeGreaterThanOrEqual(0); expect(box.x + box.width).toBeLessThanOrEqual(w);
+    await expect(page.locator('#goBtn')).toBeVisible();
+    await expect(page.locator('#stageSticky')).toBeVisible();
+  }
+});
+test('leer los tramos de avisos de otras versiones (texto 3.3.0 «Nieve tramos…», compacto, y sin tramos)', async ({ page }) => {
+  await prep(page, { seed: SEEDS.seco }); await page.goto('./');
+  const T = lab => page.evaluate(l => window.Eventos.tramosOf({ label: l }), lab);
+  expect(await T('A ❄❄ · C ❄')).toEqual([{ t: 'A', nivel: 'media' }, { t: 'C', nivel: 'baja' }]);
+  expect(await T('Nieve tramo B. Alta')).toEqual([{ t: 'B', nivel: 'alta' }]);
+  expect(await T('Nieve tramos A. Media + C. Baja')).toEqual([{ t: 'A', nivel: 'media' }, { t: 'C', nivel: 'baja' }]);
+  expect(await T('Nieve tramos A, B y C. Alta')).toEqual(['A', 'B', 'C'].map(t => ({ t, nivel: 'alta' })));
+  expect(await T('Nieve tramos A y C. Baja')).toEqual(['A', 'C'].map(t => ({ t, nivel: 'baja' })));
+  expect(await T('Nevada alta')).toBeNull();                                              // avisos 3.0–3.2: se muestra su texto
+  expect(await page.evaluate(() => window.Eventos.tramosHTML({ label: 'Nevada alta' }))).toBe('Nevada alta');
 });
 
 test('etapa que empieza seca: NO NIEVA y más tarde puede nevar; sin nieve: no nieva en toda la etapa', async ({ page }) => {
@@ -158,8 +212,8 @@ test('etapa que empieza seca: NO NIEVA y más tarde puede nevar; sin nieve: no n
   await expect(page.locator('#goBtn')).toBeHidden();
   await expect(page.locator('#current .ctext')).toHaveText('No nieva al comienzo');
   await page.clock.runFor(Math.round(res.nevadas[0].f * 60 * MIN) + 2000);
-  await expect(page.locator('#current .ctext')).toContainText(res.nevadas[0].texto);
-  await expect(page.locator('#stageLog li').first()).toContainText(res.nevadas[0].texto);
+  expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[0]));
+  expect(await lines(page.locator('#stageLog li').first())).toEqual(expLines(res.nevadas[0]));
 });
 
 
@@ -210,7 +264,7 @@ test('con nieve al comienzo, tras Arrancar: Pausa y Finalizar etapa se ven junto
   await prep(page, { seed: SEEDS.inicio2 }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 0, m: 30, go: false });
   await expect(page.locator('#goBtn')).toBeVisible();
-  await expect(page.locator('#current .ctext')).toContainText(/^Nieve tramos? [ABC]\./);
+  await expect(page.locator('#current .ctext .tl').first()).toBeVisible();
   // durante la espera también están a la vista (Pausa, inactiva); Finalizar sí se puede usar
   await assertStickyCtrls(page);
   await expect(page.locator('#pauseBtn')).toBeDisabled();
@@ -388,8 +442,8 @@ test('notificación con etiqueta única por nevada y aviso de móvil bloqueado',
   const n = await page.evaluate(() => window.__n), res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [2, 1]);
   expect(n.length).toBe(res.nevadas.length);
   expect(new Set(n.map(x => x[1])).size).toBe(n.length);
-  expect(n[0][0]).toBe(`❄ Comienzo etapa 1 · ${res.nevadas[0].texto}`);
-  expect(n[1][0]).toBe(`❄ Etapa 1 (Domingo): ${res.nevadas[1].texto}`); expect(n[0][2]).toBe('Etapa 1 · al comienzo');
+  expect(n[0][0]).toBe(`❄ Comienzo etapa 1 · ${res.nevadas[0].compacto}`);
+  expect(n[1][0]).toBe(`❄ Etapa 1 (Domingo): ${res.nevadas[1].compacto}`); expect(n[0][2]).toBe('Etapa 1 · al comienzo');
   expect(n.slice(1).every(x => /^❄ /.test(x[0]) && !x[0].includes('Comienzo'))).toBe(true);
 });
 
@@ -414,7 +468,7 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
 test('service worker: versión coherente, solo borra sus cachés «eventos-» y no toca /v2/', async ({ page }) => {
   await prep(page); await page.goto('./');
   const sw = await (await page.request.get('sw.js')).text(), v = sw.match(/'eventos-v(\d+\.\d+\.\d+)'/)[1];
-  expect(v).toBe('3.3.0');
+  expect(v).toBe('3.3.1');
   const html = await (await page.request.get('./')).text();
   for (const f of ['app.js', 'style.css', 'xlsx.js', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
   expect(html).toContain('name="app-version" content="' + v + '"');
@@ -428,19 +482,19 @@ test('service worker: versión coherente, solo borra sus cachés «eventos-» y 
   expect(run('https://x.github.io/eventos/v2/app.js')).toBe(false);
 });
 
-test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.3.0', async ({ page }) => {
+test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.3.1', async ({ page }) => {
   await prep(page); await page.goto('./'); await page.evaluate(() => navigator.serviceWorker.ready);
   await page.goto('v2/');
   await expect(page.locator('meta[name=app-version]')).toHaveAttribute('content', '2.0.0');
   await expect(page.locator('#startBtn')).toBeVisible(); await expect(page.locator('.seg[data-name=type]')).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('./'))?.scope || '').catch(() => ''), { timeout: 15000 }).toMatch(/\/v2\/$/);
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.3.0']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.3.1']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   // la 2.0 sigue funcionando (rally local)
   await page.fill('#hours', '0'); await page.fill('#minutes', '5'); await page.click('#startBtn'); await expect(page.locator('#race')).toBeVisible();
   await page.goto('./'); await expect(page.locator('#setup')).toBeVisible(); // la 3.0 no ve el rally de la 2.0
   await page.reload();
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.3.0']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.3.1']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   const v2sw = await (await page.request.get('v2/sw.js')).text();
   expect(v2sw).toContain("const CACHE = 'eventos2-v2.0.0'"); expect(v2sw).toContain("k.startsWith('eventos2-')");

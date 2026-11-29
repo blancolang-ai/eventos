@@ -168,3 +168,12 @@ test('3.3 formato del aviso', () => {
   let bad = 0; for (const x of nev) if (x.texto !== M.texto(x.tramos) || !/^Nieve tramos? [ABC]/.test(x.texto) || /ecci/i.test(x.texto)) bad++;
   expect(bad).toBe(0);
 });
+
+test('3.3.1 copos por intensidad y texto compacto «A ❄❄ · C ❄»', () => {
+  expect(['baja', 'media', 'alta'].map(M.copos)).toEqual(['❄', '❄❄', '❄❄❄']);
+  expect(M.compacto([{ t: 'A', nivel: 'media' }, { t: 'C', nivel: 'baja' }])).toBe('A ❄❄ · C ❄');
+  expect(M.compacto([{ t: 'B', nivel: 'alta' }])).toBe('B ❄❄❄');
+  expect(M.compacto([{ t: 'A', nivel: 'alta' }, { t: 'B', nivel: 'alta' }, { t: 'C', nivel: 'baja' }])).toBe('A ❄❄❄ · B ❄❄❄ · C ❄');
+  let bad = 0; for (const x of nev) if (x.compacto !== M.compacto(x.tramos) || !/^[ABC] ❄{1,3}( · [ABC] ❄{1,3}){0,2}$/.test(x.compacto)) bad++;
+  expect(bad).toBe(0);
+});
