@@ -1,4 +1,4 @@
-/* Eventos 3.4.2 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
+/* Eventos 3.4.3 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
  * Parte: % de nieve por etapa (múltiplos de 10, de 10 a 90; 0 % = no nieva nunca).
  * Cuatro sorteos independientes por etapa (semilla del rally + nº de etapa):
  *   1) ¿nieva justo al empezar? probabilidad = % del parte × START_SNOW_FACTOR (0.5), así 20 % → 10 %, 50 % → 25 %, 90 % → 45 %; 0 % → nunca;

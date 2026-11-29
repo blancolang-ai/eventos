@@ -1,4 +1,4 @@
-// 3.4.2: rally creado con el nombre (3 etapas fijas), parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Datos sintéticos.
+// 3.4.3: rally creado con el nombre (3 etapas fijas), parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Datos sintéticos.
 const { test, expect } = require('@playwright/test');
 const { lines, expLines, prep, loadRally, startStage, publishParte, SEEDS, M } = require('./fixtures/ui.js');
 const MIN = 60e3;
@@ -18,7 +18,7 @@ test('crear el rally: solo el nombre (opcional, «Rally» por defecto); estructu
   expect(R.rally.etapas.map(e => [e.n, e.corto, e.largo])).toEqual([[1, 'Viernes', 'Viernes'], [2, 'Sábado', 'Sábado'], [3, 'Domingo', 'Domingo']]);
   for (const e of R.rally.etapas) expect(e.secciones.map(s => s.tramos.map(t => t.id))).toEqual([['A', 'B', 'C'], ['A', 'B', 'C']]);
   expect(R.parte.length).toBe(3);
-  // 3.4.2: sin desplegable de etapas/tramos; el parte está siempre visible, compacto, con un recuadro por etapa
+  // 3.4.3: sin desplegable de etapas/tramos; el parte está siempre visible, compacto, con un recuadro por etapa
   await expect(page.locator('#etapas')).toHaveCount(0); await expect(page.locator('#moreBox')).toHaveCount(0); await expect(page.locator('#race details')).toHaveCount(0);
   await expect(page.locator('#race')).not.toContainText(/Parte y tramos|Sección|6 tramos/);
   await expect(page.locator('#parte li')).toHaveCount(3);
@@ -53,7 +53,7 @@ test('rallies de versiones anteriores (creados con Excel, 3.0–3.3) guardados e
   expect(await page.locator('#race img').count()).toBe(0);   // los nombres guardados no se insertan como HTML
   expect(await page.evaluate(() => window.__x)).toBeUndefined();
   await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 1 · Domingo');
-  // su estructura (2 secciones de 2 y 1 tramos) sigue mandando en el plan: mismos resultados que en 3.4.2
+  // su estructura (2 secciones de 2 y 1 tramos) sigue mandando en el plan: mismos resultados que en 3.4.3
   await startStage(page, { h: 1, m: 0, go: false });
   const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(SEEDS.inicio2, 1, 30, [2, 1], 3600e3);
   expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.compacto]));
@@ -225,6 +225,39 @@ test('diseño del aviso con 3 tramos: una línea cada uno, sin desbordes en móv
     await expect(page.locator('#stageSticky')).toBeVisible();
   }
 });
+test('3.4.3: tarjeta con las letras de los tramos alineadas a la izquierda (copos detrás) e historial en una sola línea, sin desbordes en 360, 390 y 1280 px', async ({ page }) => {
+  const pick = (() => { for (let s = 1; s < 200000; s++) { const e = M.etapa(s, 1, M.parte(s, 3)[0], [3, 3], 3600e3); if (e.inicio && e.nevadas[0].tramos.length === 3 && new Set(e.nevadas[0].tramos.map(t => t.nivel)).size === 3) return s; } throw new Error('sin semilla'); })();
+  await prep(page, { seed: pick }); await page.goto('./'); await loadRally(page);
+  const res = M.etapa(pick, 1, M.parte(pick, 3)[0], [3, 3], 3600e3);
+  await startStage(page, { h: 1, m: 0, go: false });
+  expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[0]));
+  expect(await lines(page.locator('#history li').first())).toEqual(expLines(res.nevadas[0]));
+  for (const [w, h] of [[360, 640], [390, 844], [1280, 800]]) {
+    await page.setViewportSize({ width: w, height: h });
+    // tarjeta: una línea por tramo, letras en una misma columna a la izquierda, copos a su derecha
+    const c = await page.evaluate(() => { const ct = document.querySelector('#current').getBoundingClientRect(), cx = document.querySelector('#current .ctext').getBoundingClientRect();
+      return { card: [ct.left, ct.right], ctext: [cx.left, cx.right], rows: [...document.querySelectorAll('#current .ctext .tl')].map(e => { const t = e.querySelector('.tlt').getBoundingClientRect(), f = e.querySelector('.tlf').getBoundingClientRect(), r = e.getBoundingClientRect(); return { tl: t.left, tr: t.right, fl: f.left, fr: f.right, top: Math.round(r.top), right: r.right }; }) }; });
+    expect(c.rows.length).toBe(3); expect(new Set(c.rows.map(r => r.top)).size).toBe(3);        // una línea por tramo
+    expect(new Set(c.rows.map(r => Math.round(r.tl))).size).toBe(1);                             // letras en columna
+    expect(c.rows[0].tl - c.ctext[0]).toBeLessThan(24);                                          // pegadas a la izquierda de la tarjeta
+    expect(c.rows[0].tl).toBeLessThan((c.card[0] + c.card[1]) / 2 - 40);                         // y no centradas
+    for (const r of c.rows) { expect(r.fl).toBeGreaterThanOrEqual(r.tr - 0.5); expect(r.right).toBeLessThanOrEqual(c.card[1]); }
+    expect(new Set(c.rows.map(r => Math.round(r.fl))).size).toBe(1);                            // los copos también arrancan alineados
+    // historial: todos los tramos en la misma línea (con salto natural solo si no cabe; nunca uno por línea) y sin desbordes
+    const hl = await page.evaluate(() => { const li = document.querySelector('#history li').getBoundingClientRect(); const t = [...document.querySelectorAll('#history li:first-child .tl')].map(e => e.getBoundingClientRect());
+      return { n: t.length, tops: [...new Set(t.map(r => Math.round(r.top)))].length, right: Math.max(...t.map(r => r.right)), liRight: li.right, over: document.documentElement.scrollWidth - innerWidth, h: li.height, time: document.querySelector('#history li:first-child time').getBoundingClientRect().top }; });
+    expect(hl.n).toBe(3); expect(hl.over).toBeLessThanOrEqual(0); expect(hl.right).toBeLessThanOrEqual(hl.liRight);
+    expect(hl.tops).toBeLessThan(3);                                    // nunca una línea por tramo
+    if (w >= 1280) expect(hl.tops).toBe(1);                              // con sitio, todo en una sola línea
+  }
+  // 1 y 2 tramos: una sola línea en el historial en móvil
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.evaluate(() => { const R = window.Eventos.state; R.run.events.push({ id: 'x1', at: 1000, level: 'media', label: 'A ❄❄ · C ❄', text: 'Etapa 1 (Viernes): A ❄❄ · C ❄', icon: 'snow', kind: 'clima', etapa: 1, tramos: [{ t: 'A', nivel: 'media' }, { t: 'C', nivel: 'baja' }] }); window.Eventos.catchUp && 0; });
+  await page.evaluate(() => dispatchEvent(new Event('focus')));
+  await expect.poll(async () => page.locator('#history li').count()).toBeGreaterThanOrEqual(2);
+  const dos = await page.evaluate(() => { const li = [...document.querySelectorAll('#history li')].find(l => l.querySelectorAll('.tl').length === 2); const t = [...li.querySelectorAll('.tl')].map(e => Math.round(e.getBoundingClientRect().top)); return new Set(t).size; });
+  expect(dos).toBe(1);
+});
 test('leer los tramos de avisos de otras versiones (texto 3.3.0 «Nieve tramos…», compacto, y sin tramos)', async ({ page }) => {
   await prep(page, { seed: SEEDS.seco }); await page.goto('./');
   const T = lab => page.evaluate(l => window.Eventos.tramosOf({ label: l }), lab);
@@ -237,7 +270,7 @@ test('leer los tramos de avisos de otras versiones (texto 3.3.0 «Nieve tramos�
   expect(await page.evaluate(() => window.Eventos.tramosHTML({ label: 'Nevada alta' }))).toBe('Nevada alta');
 });
 
-test('3.4.2 el plan de la etapa respeta 15 min entre nevadas: etapa corta → solo las que caben, y no las que caerían a menos de 15 min', async ({ page }) => {
+test('3.4.3 el plan de la etapa respeta 15 min entre nevadas: etapa corta → solo las que caben, y no las que caerían a menos de 15 min', async ({ page }) => {
   const seed = (() => { for (let s = 1; s < 200000; s++) { if (M.parte(s, 3)[0] < 80) continue; const lg = M.etapa(s, 1, M.parte(s, 3)[0], [3, 3], 600 * 60000); if (lg.nevadas.filter(x => x.f > 0).length >= 3) return s; } throw new Error('sin semilla'); })();
   await prep(page, { seed }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 0, m: 20, go: false });
@@ -278,7 +311,7 @@ async function assertStickyCtrls(page) {
 }
 
 
-test('3.4.2: los avisos de pantalla bloqueada, «Mantener pantalla encendida» y las notificaciones van al final, debajo del historial', async ({ page }) => {
+test('3.4.3: los avisos de pantalla bloqueada, «Mantener pantalla encendida» y las notificaciones van al final, debajo del historial', async ({ page }) => {
   await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
   const ids = ['#bgWarn', '#wakeToggle', '#pushOk', '#pushRowRace', '#notifBtn', '#notifStatusRace'];
   const pos = await page.evaluate(ids => { const q = s => document.querySelector(s), h = q('#history'), n = q('#newBtn'), all = [...q('#race').querySelectorAll('*')];
@@ -292,7 +325,7 @@ test('3.4.2: los avisos de pantalla bloqueada, «Mantener pantalla encendida» y
   expect(antes).toEqual([]);
   await page.setViewportSize({ width: 390, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
-test('3.4.2: el parte se ve siempre (antes, durante y después de publicar) y es compacto: los 3 recuadros en una fila en 390 px y en escritorio', async ({ page }) => {
+test('3.4.3: el parte se ve siempre (antes, durante y después de publicar) y es compacto: los 3 recuadros en una fila en 390 px y en escritorio', async ({ page }) => {
   await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
   const p = M.parte(SEEDS.seco, 3);
   const medir = () => page.evaluate(() => { const li = [...document.querySelectorAll('#parte li')].map(e => e.getBoundingClientRect()), box = document.querySelector('#parteBox').getBoundingClientRect();
@@ -548,7 +581,7 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
 test('service worker: versión coherente, solo borra sus cachés «eventos-» y no toca /v2/', async ({ page }) => {
   await prep(page); await page.goto('./');
   const sw = await (await page.request.get('sw.js')).text(), v = sw.match(/'eventos-v(\d+\.\d+\.\d+)'/)[1];
-  expect(v).toBe('3.4.2');
+  expect(v).toBe('3.4.3');
   const html = await (await page.request.get('./')).text();
   for (const f of ['app.js', 'style.css', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
   expect(html).toContain('name="app-version" content="' + v + '"');
@@ -563,19 +596,19 @@ test('service worker: versión coherente, solo borra sus cachés «eventos-» y 
   expect(run('https://x.github.io/eventos/v2/app.js')).toBe(false);
 });
 
-test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.4.2', async ({ page }) => {
+test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.4.3', async ({ page }) => {
   await prep(page); await page.goto('./'); await page.evaluate(() => navigator.serviceWorker.ready);
   await page.goto('v2/');
   await expect(page.locator('meta[name=app-version]')).toHaveAttribute('content', '2.0.0');
   await expect(page.locator('#startBtn')).toBeVisible(); await expect(page.locator('.seg[data-name=type]')).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('./'))?.scope || '').catch(() => ''), { timeout: 15000 }).toMatch(/\/v2\/$/);
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.2']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.3']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   // la 2.0 sigue funcionando (rally local)
   await page.fill('#hours', '0'); await page.fill('#minutes', '5'); await page.click('#startBtn'); await expect(page.locator('#race')).toBeVisible();
   await page.goto('./'); await expect(page.locator('#setup')).toBeVisible(); // la 3.0 no ve el rally de la 2.0
   await page.reload();
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.2']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.3']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   const v2sw = await (await page.request.get('v2/sw.js')).text();
   expect(v2sw).toContain("const CACHE = 'eventos2-v2.0.0'"); expect(v2sw).toContain("k.startsWith('eventos2-')");

@@ -2,7 +2,7 @@
 PWA (HTML/CSS/JS sin frameworks) para crear un rally de 3 etapas (viernes, sábado y domingo), sacar un **parte meteorológico** por etapa y, al pulsar «Comienzo etapa X», anunciar las **nevadas** (harina) de esa etapa, en qué **tramos** (A, B y/o C) y con qué intensidad por tramo: **baja, media o alta**.
 En vivo: https://blancolang-ai.github.io/eventos/ · Versión anterior (2.0.0, congelada): https://blancolang-ai.github.io/eventos/v2/
 
-Versión: 3.4.2 (versionado semántico; hasta la v13 se usaba un número entero).
+Versión: 3.4.3 (versionado semántico; hasta la v13 se usaba un número entero).
 
 ## Cómo funciona
 - **Crear rally (3.4.0)**: solo el nombre (opcional; por defecto «Rally», máx. 60 caracteres). Ya no se carga ningún Excel (se quitó el botón, la elección de pestaña, el lector zip/inflate `xlsx.js` y su prueba contra `parser.js` de WRS-Live). Estructura fija: **3 etapas** (Viernes, Sábado, Domingo), cada una con **2 secciones** y en cada sección los tramos **A, B y C** (la nieve solo cae en A, B y C). Los rallies creados antes con Excel (guardados en el aparato o en el servidor) siguen abriendo con su estructura.
@@ -68,3 +68,4 @@ Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignor
 - **3.4.0, sin Excel**: crear rally = nombre + «Crear rally»; 3 etapas fijas (Viernes, Sábado, Domingo) × 2 secciones × tramos A, B, C. El modelo de nieve no cambia (mismos resultados que 3.3.2 con la misma semilla). Compatibilidad: los rallies guardados de versiones 3.0–3.3 (con su estructura del Excel) se abren igual, también los del servidor; el Worker no cambia (acepta tramos sin nombre).
 - **3.4.1, pantalla del rally**: el código del rally y «Compartir rally» van en una sola línea compacta (caben en 390 px). Los avisos de pantalla bloqueada (notificaciones, «Mantener pantalla encendida», interruptor de avisos) pasan al final de la pantalla, debajo del historial y de «Nuevo rally». Solo cambia el cliente: el Worker no se toca.
 - **3.4.2, sin desplegable de etapas/tramos**: se quita el bloque «Parte y tramos» con la descripción de etapas, secciones y tramos (la estructura es fija). El parte sale fuera, siempre visible y compacto: un recuadro por etapa con su % (y «en curso» / «terminada»), y debajo los botones. Solo cambia el cliente; el Worker no se toca.
+- **3.4.3, aviso**: en la tarjeta grande (y en la lista de últimas nevadas) las líneas por tramo van alineadas a la izquierda, con las letras en columna y los copos detrás. En el historial cada nevada ocupa una sola línea («A ❄❄ · C ❄»), con salto natural si no cabe en pantallas estrechas. La parte azul de la izquierda no cambia. Solo cambia el cliente.

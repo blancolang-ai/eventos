@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.4.2: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.4.3: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
