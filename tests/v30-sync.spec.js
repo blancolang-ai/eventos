@@ -1,4 +1,4 @@
-// 3.0.0: varios móviles (código de rally) y avisos push contra el servidor local (wrangler dev). Excel y datos sintéticos.
+// 3.0.0: varios móviles (código de rally) y avisos push contra el servidor local (wrangler dev). Datos sintéticos.
 const { test, expect } = require('@playwright/test');
 const { prep, loadRally, startStage, openMore, SEEDS, M } = require('./fixtures/ui.js');
 const API = `http://127.0.0.1:${+process.env.EVENTOS_API_PORT || 8795}`;
@@ -24,7 +24,7 @@ test('crear: código; al servidor solo va la estructura pública y el parte (sin
   const code = await host(page);
   const st = await (await request.get(`${API}/rally/${code}`)).json(), R = await page.evaluate(() => window.Eventos.state);
   expect(st.v).toBe(3); expect(st.parte).toEqual(R.parte); expect(st.publicado).toBe(false); expect(st.run).toBeNull();
-  expect(st.rally.nombre).toBe('Rally Sintético'); expect(st.rally.etapas.map(e => e.corto)).toEqual(['Domingo', 'Lunes', 'Martes']);
+  expect(st.rally.nombre).toBe('Rally'); expect(st.rally.etapas.map(e => e.corto)).toEqual(['Viernes', 'Sábado', 'Domingo']);
   const raw = JSON.stringify(st);
   for (const s of ['Ana Sintética', 'Bea Inventada', 'Ciro Ficticio', 'Coche X', 'dorsal', 'token']) expect(raw).not.toContain(s);
   expect(st.seed).toBe(R.seed); // 3.2: la semilla viaja con el parte para que todos calculen el mismo plan
@@ -103,16 +103,16 @@ test('unirse trae el rally completo (estructura, parte, semilla, etapa en curso)
   const H = await page.evaluate(() => window.Eventos.state);
   const { ctx, g } = await guest(browser, ti, code);
   const G = await g.evaluate(() => window.Eventos.state);
-  expect(G.rally.nombre).toBe('Rally Sintético');
+  expect(G.rally.nombre).toBe('Rally');
   expect(G.rally.etapas.map(e => [e.corto, e.largo, e.secciones.map(s => s.tramos.map(t => t.id))])).toEqual(H.rally.etapas.map(e => [e.corto, e.largo, e.secciones.map(s => s.tramos.map(t => t.id))]));
   expect(G.parte).toEqual(H.parte); expect(G.seed).toBe(H.seed); expect(G.publicado).toBe(true);
   expect(G.run.n).toBe(1); expect(G.run.plan.map(e => [e.id, e.at])).toEqual(H.run.plan.map(e => [e.id, e.at]));
-  await expect(g.locator('#rallyName')).toHaveText('Rally Sintético');
+  await expect(g.locator('#rallyName')).toHaveText('Rally');
   await expect(g.locator('#etapas > li')).toHaveCount(3);
   // persistido: al recargar sigue ahí con todo, sin volver a unirse
   const stored = await g.evaluate(() => JSON.parse(localStorage.getItem('eventos.rally.v3')));
   expect(stored.rally.etapas.length).toBe(3); expect(stored.sync.code).toBe(code); expect(stored.seed).toBe(H.seed);
-  await g.reload(); await expect(g.locator('#race')).toBeVisible(); await expect(g.locator('#rallyName')).toHaveText('Rally Sintético');
+  await g.reload(); await expect(g.locator('#race')).toBeVisible(); await expect(g.locator('#rallyName')).toHaveText('Rally');
   expect((await g.evaluate(() => window.Eventos.state)).run.n).toBe(1);
   for (const s of ['#pauseBtn', '#endStageBtn']) await expect(g.locator(s)).toBeVisible();
   await ctx.close();
@@ -218,6 +218,26 @@ test('REGRESIÓN 3.3.1: nieve al comienzo + finalizar enseguida: solo la del com
   expect((await (await request.get(`${API}/rally/${code}`)).json()).done[0].events.map(e => e.at)).toEqual([0]);
   await ctx.close();
   const token = await page.evaluate(() => window.Eventos.state.sync.token); await request.post(`${API}/rally/${code}/finish`, { data: { token } });
+});
+
+test('3.4.0: un rally creado con Excel en el servidor (estructura antigua) se puede unir y seguir; el plan usa su estructura', async ({ page, request }) => {
+  const tr = (id, nombre) => ({ id, nombre, ps: false });
+  const rally = { nombre: 'Rally Antiguo', etapas: [
+    { corto: 'Domingo', largo: 'Día 1', secciones: [{ nombre: 'Día 1 Mañana', tramos: [tr('TC1', 'Uno'), tr('TC2', 'Dos')] }, { nombre: 'Día 1 Tarde', tramos: [tr('TC3', 'Tres')] }] },
+    { corto: 'Lunes', largo: 'Día 2', secciones: [{ nombre: 'Día 2', tramos: [tr('TC4', 'Cuatro')] }] }] };
+  const c = await (await request.post(`${API}/rally`, { data: { v: 3, rally, parte: [40, 70], seed: 12345, publicado: true } })).json();
+  await prep(page, { api: API, poll: 1000 }); await page.goto('/'); await page.click('#joinBtn');
+  await page.fill('#joinCode', c.code); await page.click('#joinGo');
+  await expect(page.locator('#race')).toBeVisible();
+  await expect(page.locator('#rallyName')).toHaveText('Rally Antiguo'); await expect(page.locator('#etapas > li')).toHaveCount(2);
+  await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 1 · Domingo');
+  await startStage(page, { h: 1, m: 0, go: false });
+  const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(12345, 1, 40, [2, 1], 3600e3);
+  expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.compacto]));
+  await expect.poll(async () => (await (await request.get(`${API}/rally/${c.code}`)).json()).run?.n, { timeout: 10000 }).toBe(1);
+  const srv = await (await request.get(`${API}/rally/${c.code}`)).json();
+  expect(srv.rally.etapas.map(e => e.corto)).toEqual(['Domingo', 'Lunes']);
+  await request.post(`${API}/rally/${c.code}/finish`, { data: { token: c.token } });
 });
 
 test('código de un rally de la versión 2.0: aviso claro para abrir /v2/; código erróneo o inexistente', async ({ page, request }) => {

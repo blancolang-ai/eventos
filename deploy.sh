@@ -35,7 +35,7 @@ esac
 restore() { git checkout -- sw.js index.html README.md; }
 trap 'echo "Fallo: restauro sw.js, index.html y README.md" >&2; restore' EXIT
 sed -i "s/'eventos-v$v'/'eventos-v$n'/" sw.js
-sed -i "s/\(style\.css\|app\.js\|xlsx\.js\|modelo\.js\)?v=[0-9.]*\"/\1?v=$n\"/g; s/name=\"app-version\" content=\"[0-9.]*\"/name=\"app-version\" content=\"$n\"/" index.html
+sed -i "s/\(style\.css\|app\.js\|modelo\.js\)?v=[0-9.]*\"/\1?v=$n\"/g; s/name=\"app-version\" content=\"[0-9.]*\"/name=\"app-version\" content=\"$n\"/" index.html
 sed -i "s/^Versión: [0-9.]* /Versión: $n /" README.md
 grep -q "'eventos-v$n'" sw.js && grep -q "app.js?v=$n\"" index.html && grep -q "style.css?v=$n\"" index.html && grep -q "content=\"$n\"" index.html && grep -q "^Versión: $n " README.md
 git add -- sw.js index.html README.md

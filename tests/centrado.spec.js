@@ -1,5 +1,5 @@
 const { test, expect } = require('@playwright/test');
-const { prep, loadExcel, startStage, publishParte, openMore } = require('./fixtures/ui.js');
+const { prep, loadRally, startStage, publishParte, openMore } = require('./fixtures/ui.js');
 // Mide el centro del texto (o del icono) frente al centro del área interior del botón; tolerancia 1 px.
 // El trailing letter-spacing se descuenta (el ojo no lo ve) y en glifos sueltos se usa la tinta real (canvas).
 const MEASURE = () => [...document.querySelectorAll('button')].filter(b => b.getClientRects().length && getComputedStyle(b).visibility !== 'hidden').map(b => {
@@ -34,7 +34,7 @@ for (const width of [375, 390, 430, 1280]) test.describe(`${width}px`, () => {
     };
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await check('inicio');
-    await loadExcel(page); await check('carga'); await page.click('#loadGo');
+    await check('carga'); await loadRally(page);
     await check('rally');
     await publishParte(page); await page.click('#nextBtn'); await check('comienzo'); await page.click('#startCancel');
     await startStage(page); await openMore(page); await check('etapa');

@@ -116,7 +116,6 @@ header{padding-top:max(16px,env(safe-area-inset-top))}
 /* 3.1.0: etapa con nieve al comienzo (crono parado) y cabecera fija */
 .vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0);pointer-events:none}
 .btnlike{display:flex;align-items:center;justify-content:center;text-align:center;box-sizing:border-box;border-radius:10px;border:1px solid var(--line);color:var(--txt);cursor:pointer;min-height:44px;line-height:1.2;-webkit-tap-highlight-color:transparent}
-label.btnlike{margin:24px 0 0}
 .btnlike:focus-visible{outline:3px solid var(--ice);outline-offset:2px}
 .ttl{color:var(--snow);text-align:center}
 .racehead{align-items:center;gap:10px}
@@ -146,7 +145,6 @@ label.btnlike{margin:24px 0 0}
 #stageTitle{text-align:center;color:var(--snow);font-size:1.05rem}
 .info{font-weight:700;color:var(--snow);overflow-wrap:anywhere}
 select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:10px}
-#load .etapas{margin-top:12px}
 .history .empty{color:var(--mut);justify-content:center}
 #newBtn{margin-top:28px}
 #nextBtn{margin-top:16px}
@@ -195,3 +193,8 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .history .hl{display:flex;flex-direction:column;gap:1px;font-weight:600}
 .history li{align-items:flex-start}
 .history .hi{margin-top:2px}
+/* 3.4.0: crear rally = solo el nombre (sin Excel) */
+.createform{margin:0}
+#rallyNameIn{width:100%;box-sizing:border-box;padding:14px;font-size:1.2rem;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:10px}
+#rallyNameIn:focus-visible{outline:3px solid var(--ice);outline-offset:2px}
+#createBtn{margin-top:18px}

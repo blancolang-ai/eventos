@@ -1,6 +1,5 @@
-// Ayudas de las pruebas de navegador de 3.1.0 (Excel sintético).
+// Ayudas de las pruebas de navegador (3.4.0: el rally se crea solo con el nombre; sin Excel).
 const { expect } = require('@playwright/test');
-const { makeXlsx } = require('./excel.js');
 const M = require('../../modelo.js');
 // Antes de page.goto: semilla fija (resultado conocido) y, si se pide, reloj simulado.
 async function prep(page, { seed, clock = false, api = null, poll } = {}) {
@@ -11,13 +10,10 @@ async function prep(page, { seed, clock = false, api = null, poll } = {}) {
     if (p) localStorage.setItem('eventos.poll', String(p));
   }, [seed ?? null, api, poll ?? null]);
 }
-async function loadExcel(page, path = makeXlsx().path) {
-  await page.setInputFiles('#fileIn', path);
-  await expect(page.locator('#load')).toHaveJSProperty('open', true);
-}
-async function loadRally(page, path) {
-  await loadExcel(page, path);
-  await page.click('#loadGo');
+// Crea el rally (3.4.0): nombre opcional y «Crear rally».
+async function loadRally(page, nombre) {
+  if (nombre != null) await page.fill('#rallyNameIn', nombre);
+  await page.click('#createBtn');
   await expect(page.locator('#race')).toBeVisible();
 }
 async function publishParte(page) {
@@ -53,4 +49,4 @@ const SEEDS = {
 // Líneas «A ❄❄» (letra + copos) de un aviso: una por tramo, de la tarjeta, la lista o el historial.
 const lines = async loc => loc.locator('.tl').evaluateAll(els => els.map(e => e.querySelector('.tlt').textContent + ' ' + e.querySelector('.tlf').textContent));
 const expLines = x => x.tramos.map(t => t.t + ' ' + M.copos(t.nivel));
-module.exports = { lines, expLines, prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx };
+module.exports = { lines, expLines, prep, loadRally, startStage, publishParte, openMore, SEEDS, M };

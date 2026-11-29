@@ -1,11 +1,11 @@
 'use strict';
-// Eventos 3.3.2: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.4.0: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
 const DEF_MS = 2 * 60 * MIN;    // duración por defecto de una etapa: 2 h
 const STORE = 'eventos.rally.v3'; // (la versión 2.0 en /v2/ usa eventos.race.v1: no se toca)
-const M = window.EventosModelo, X = window.EventosXlsx;
+const M = window.EventosModelo;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 // ===== Iconos SVG =====
@@ -19,7 +19,7 @@ const ICONS = {
 const ic = k => ICONS[k] || ICONS.road; // solo iconos conocidos (los datos guardados no se insertan como HTML)
 
 // ===== Estado =====
-// R = { v:3, seed, rally:{ nombre, hoja, etapas:[{ n, corto, largo, secciones:[{ nombre, tramos:[{ id, nombre, ps }] }] }] },
+// R = { v:3, seed, rally:{ nombre, [hoja: solo rallies antiguos del Excel], etapas:[{ n, corto, largo, secciones:[{ nombre, tramos:[{ id, nombre, ps }] }] }] },
 //       parte:[%…], publicado, run:{ n, startTs, durationMs, pausedTotal, pausedAt, plan, events, finished, inicio, waiting } | null,
 //       done:[{ n, durationMs, events, inicio }], sync }
 let R = null;
@@ -51,10 +51,14 @@ const isDone = n => !!R && (R.done.some(d => d.n === n) || (R.run && R.run.n ===
 const nextEtapa = () => { if (!R) return null; for (let n = 1; n <= R.rally.etapas.length; n++) if (!isDone(n) && !(R.run && R.run.n === n)) return n; return null; };
 const isHost = () => !!R; // 3.2: quien tiene el rally (lo cargó o se unió con el código) puede hacerlo todo; «role» solo indica cómo llegó
 
-// Nuevo rally a partir de la estructura del Excel (solo datos públicos).
-function newRally(est, seed = M.nuevaSemilla()) {
-  const rally = { nombre: est.rally, hoja: est.hoja, etapas: est.etapas.map((e, i) => ({ n: i + 1, corto: e.corto, largo: e.largo,
-    secciones: e.secciones.map(s => ({ nombre: s.nombre, tramos: s.tramos.map(t => ({ id: t.id, nombre: t.nombre, ps: !!t.ps })) })) })) };
+// Nuevo rally (3.4.0): estructura fija. 3 etapas (viernes, sábado y domingo), cada una con 2 secciones de 3 tramos (A, B, C); la nieve cae en A, B y C.
+// (Los rallies creados con el Excel de 3.0–3.3 conservan su estructura y siguen abriendo igual.)
+const DIAS = ['Viernes', 'Sábado', 'Domingo'], NOMBRE_DEF = 'Rally', MAX_NOMBRE = 60;
+const estructuraFija = () => DIAS.map((d, i) => ({ n: i + 1, corto: d, largo: d,
+  secciones: [1, 2].map(k => ({ nombre: `Sección ${k}`, tramos: M.LETRAS.map(l => ({ id: l, nombre: '', ps: false })) })) }));
+const limpiaNombre = v => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_NOMBRE) || NOMBRE_DEF;
+function newRally(nombre, seed = M.nuevaSemilla()) {
+  const rally = { nombre: limpiaNombre(nombre), etapas: estructuraFija() };
   R = { v: 3, seed, rally, parte: M.parte(seed, rally.etapas.length), publicado: false, run: null, done: [], sync: { role: 'host', status: 'pending' } };
   save();
 }
@@ -121,7 +125,7 @@ function catchUp(now = Date.now()) {
 // Texto del parte para redes y foros (solo el % de cada etapa).
 function parteText() {
   const lines = R.rally.etapas.map((e, i) => {
-    const ids = e.secciones.flatMap(s => s.tramos.map(t => t.id)), tr = ids.length ? ` · ${ids[0]}${ids.length > 1 ? '–' + ids.at(-1) : ''}` : '';
+    const ids = e.secciones.flatMap(s => s.tramos.map(t => t.id)), tr = ids.length && new Set(ids).size === ids.length ? ` · ${ids[0]}${ids.length > 1 ? '–' + ids.at(-1) : ''}` : ''; // (rallies antiguos: TC1–TC6; nuevos: sin rango)
     return `Etapa ${i + 1} (${e.largo}${tr}): ${R.parte[i]} % de probabilidad de nieve`;
   });
   return `❄️ Parte meteorológico · ${R.rally.nombre}\n` + lines.join('\n');
@@ -423,7 +427,7 @@ function renderNotif() {
   for (const id of ['#notifStatus', '#notifStatusRace']) { const el = $(id); el.textContent = st.t; el.dataset.k = st.k; el.classList.toggle('hidden', !st.t); }
 }
 // ---- diálogos: todos con ✕, Esc, clic fuera y botón Atrás del móvil ----
-const DLGS = ['#help', '#join', '#load', '#startDlg'];
+const DLGS = ['#help', '#join', '#startDlg'];
 // history.back() es asíncrono: si se abre otro diálogo antes de que llegue su popstate, se espera a él (si no, lo cerraría)
 let backs = 0, afterBack = [];
 function goBack() { backs++; history.back(); }
@@ -523,35 +527,6 @@ function tick() {
   render();
 }
 
-// ---- carga del Excel ----
-let book = null; // getXml del Excel abierto (solo mientras el diálogo está abierto)
-let preview = null;
-async function onFile(file) {
-  $('#loadErr').textContent = '';
-  if (!file) return;
-  if (!/\.xlsx$/i.test(file.name || '') && file.type && !/spreadsheetml/.test(file.type)) { $('#loadErr').textContent = 'Elige el Excel del rally (.xlsx).'; return; }
-  try {
-    $('#loadErr').textContent = 'Leyendo el Excel…';
-    book = await X.abrir(await file.arrayBuffer());
-    $('#loadErr').textContent = '';
-    const names = X.hojas(book);
-    let est = null, err = '';
-    try { est = X.estructura(book); } catch (e) { err = e.message; }
-    const sel = $('#sheetSel'); sel.innerHTML = names.map(n => `<option>${esc(n)}</option>`).join('');
-    sel.value = est ? est.hoja : names[0];
-    showPreview(est, err);
-    openDlg('#load');
-  } catch (e) { book = null; $('#loadErr').textContent = 'No se pudo leer el archivo: ' + e.message; }
-  finally { $('#fileIn').value = ''; }
-}
-function showPreview(est, err) {
-  preview = est;
-  setText($('#loadInfo'), est ? `Pestaña: ${est.hoja} · Rally: ${est.rally}` : `Pestaña: ${$('#sheetSel').value}`);
-  setText($('#sheetErr'), err || '');
-  $('#loadWarn').classList.toggle('hidden', !(est && est.aviso)); setText($('#loadWarn'), est && est.aviso || '');
-  setHTML($('#loadPrev'), est ? etapasHTML(est.etapas, null, false) : '');
-  $('#loadGo').disabled = !est;
-}
 // ---- comienzo de etapa ----
 function openStart() {
   const n = nextEtapa(); if (!n || !isHost() || !R.publicado) return;
@@ -582,20 +557,16 @@ function init() {
   for (const d of DLGS) {
     $(d).addEventListener('cancel', e => { e.preventDefault(); closeDlg(d); });
     $(d).addEventListener('click', e => { if (outside(e)) closeDlg(d); });
-    $(d).addEventListener('close', () => { if (history.state && history.state.dlg === d) goBack(); if (d === '#load') book = null; });
+    $(d).addEventListener('close', () => { if (history.state && history.state.dlg === d) goBack(); });
   }
-  // ---- carga ----
-  $('#fileIn').onchange = e => onFile(e.target.files && e.target.files[0]);
-  $('#fileBtn').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('#fileIn').click(); } });
-  $('#sheetSel').onchange = () => { if (!book) return; let est = null, err = ''; try { est = X.estructura(book, $('#sheetSel').value); } catch (e) { err = e.message; } showPreview(est, err); };
-  $('#loadClose').onclick = $('#loadCancel').onclick = () => closeDlg('#load');
-  $('#loadGo').onclick = () => {
-    if (!preview || R) return;
+  // ---- crear el rally (solo el nombre, opcional) ----
+  $('#createForm').onsubmit = e => { e.preventDefault(); crearRally(); };
+  function crearRally() {
+    if (R) return;
     unlockAudio(); // gesto del usuario: activa el audio
     const perm = 'Notification' in window && Notification.permission === 'default' ? Notification.requestPermission().catch(() => {}) : Promise.resolve();
-    newRally(preview, window.__EVENTOS_TEST_SEED ?? undefined); preview = null; book = null; // (las pruebas fijan la semilla)
+    newRally($('#rallyNameIn').value, window.__EVENTOS_TEST_SEED ?? undefined); $('#rallyNameIn').value = ''; // (las pruebas fijan la semilla)
     if (!API) R.sync = null;
-    $('#load').close(); if (history.state && history.state.dlg === '#load') history.replaceState({ race: true }, '');
     ensureRaceState(); render(); save();
     Promise.resolve(perm).then(() => { render(); hostCreate(); });
   };

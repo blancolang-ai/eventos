@@ -1,27 +1,65 @@
-// 3.3.2: rally del Excel, parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Excel sintético.
+// 3.4.0: rally creado con el nombre (3 etapas fijas), parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Datos sintéticos.
 const { test, expect } = require('@playwright/test');
-const { lines, expLines, prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx } = require('./fixtures/ui.js');
-const { sheet } = require('./fixtures/excel.js');
+const { lines, expLines, prep, loadRally, startStage, publishParte, openMore, SEEDS, M } = require('./fixtures/ui.js');
 const MIN = 60e3;
 const accept = page => page.on('dialog', d => d.accept());
 const state = page => page.evaluate(() => window.Eventos.state);
 
-test('cargar el Excel: «Pestaña · Rally», elegir otra pestaña, vista previa por días; ✕, Cancelar y Atrás cierran', async ({ page }) => {
+test('crear el rally: solo el nombre (opcional, «Rally» por defecto); estructura fija; ya no hay Excel', async ({ page }) => {
   await prep(page); await page.goto('./');
-  const xl = makeXlsx({ sheets: ['Rally Viejo', 'Rally Nuevo', 'Plantilla', 'Notas'], bodies: { 'Rally Viejo': sheet({ name: 'Rally Viejo' }), 'Rally Nuevo': sheet({ name: 'Rally Nuevo' }), Notas: [['nada']] } });
-  await loadExcel(page, xl.path);
-  await expect(page.locator('#loadInfo')).toHaveText('Pestaña: Rally Nuevo · Rally: Rally Nuevo');
-  await expect(page.locator('#loadPrev > li')).toHaveCount(3);
-  await expect(page.locator('#loadPrev')).toContainText('Día 1 Mañana'); await expect(page.locator('#loadPrev')).toContainText('3 tramos');
-  await page.selectOption('#sheetSel', 'Notas');
-  await expect(page.locator('#sheetErr')).toContainText('No encuentro ninguna sección'); await expect(page.locator('#loadGo')).toBeDisabled();
-  await page.selectOption('#sheetSel', 'Rally Viejo');
-  await expect(page.locator('#loadInfo')).toHaveText('Pestaña: Rally Viejo · Rally: Rally Viejo'); await expect(page.locator('#loadGo')).toBeEnabled();
-  await page.click('#loadClose'); await expect(page.locator('#load')).toHaveJSProperty('open', false); await expect(page.locator('#setup')).toBeVisible();
-  await loadExcel(page, xl.path); await page.goBack(); await expect(page.locator('#load')).toHaveJSProperty('open', false);
-  await loadExcel(page, xl.path); await page.click('#loadCancel'); await expect(page.locator('#load')).toHaveJSProperty('open', false);
-  await loadExcel(page, xl.path); await page.selectOption('#sheetSel', 'Rally Viejo'); await page.click('#loadGo');
-  await expect(page.locator('#rallyName')).toHaveText('Rally Viejo');
+  await expect(page.locator('#fileIn')).toHaveCount(0); await expect(page.locator('#fileBtn')).toHaveCount(0); await expect(page.locator('#load')).toHaveCount(0);
+  expect(await page.evaluate(() => typeof window.EventosXlsx)).toBe('undefined');
+  await expect(page.locator('#setup')).not.toContainText(/Excel|WRS/);
+  await expect(page.locator('#rallyNameIn')).toHaveValue(''); await expect(page.locator('#rallyNameIn')).toHaveAttribute('placeholder', 'Rally');
+  await expect(page.locator('#createBtn')).toHaveText('Crear rally');
+  await loadRally(page);                                                       // sin nombre
+  await expect(page.locator('#rallyName')).toHaveText('Rally');
+  const R = await state(page);
+  expect(R.rally.etapas.map(e => [e.n, e.corto, e.largo])).toEqual([[1, 'Viernes', 'Viernes'], [2, 'Sábado', 'Sábado'], [3, 'Domingo', 'Domingo']]);
+  for (const e of R.rally.etapas) expect(e.secciones.map(s => s.tramos.map(t => t.id))).toEqual([['A', 'B', 'C'], ['A', 'B', 'C']]);
+  expect(R.parte.length).toBe(3);
+  await expect(page.locator('#etapas > li')).toHaveCount(3);
+  await expect(page.locator('#etapas > li').nth(0)).toContainText('Viernes'); await expect(page.locator('#etapas > li').nth(1)).toContainText('Sábado'); await expect(page.locator('#etapas > li').nth(2)).toContainText('Domingo');
+  await expect(page.locator('#etapas > li').first()).toContainText('6 tramos');
+  await page.locator('#etapas summary').first().click();
+  await expect(page.locator('#etapas > li').first().locator('.secs li')).toHaveCount(2); await expect(page.locator('#etapas > li').first().locator('.secs')).toContainText('A · B · C');
+  await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 1 · Viernes');
+  // con nombre: se limpian espacios y se recorta a 60 caracteres
+  page.once('dialog', d => d.accept()); await page.click('#newBtn'); await expect(page.locator('#setup')).toBeVisible();
+  await loadRally(page, '   Rally   Cóbreces  ');
+  await expect(page.locator('#rallyName')).toHaveText('Rally Cóbreces');
+  page.once('dialog', d => d.accept()); await page.click('#newBtn');
+  await loadRally(page, 'X'.repeat(100));
+  expect((await state(page)).rally.nombre).toBe('X'.repeat(60));
+  page.once('dialog', d => d.accept()); await page.click('#newBtn');
+  await page.fill('#rallyNameIn', 'Mi rally'); await page.press('#rallyNameIn', 'Enter');   // Intro en el campo también crea
+  await expect(page.locator('#rallyName')).toHaveText('Mi rally');
+});
+
+test('rallies de versiones anteriores (creados con Excel, 3.0–3.3) guardados en el aparato siguen abriendo con su estructura', async ({ page }) => {
+  const evil = '<img src=x onerror="window.__x=1">';
+  const tr = (id, nombre) => ({ id, nombre, ps: false });
+  const old = { v: 3, seed: SEEDS.inicio2, publicado: true, run: null, done: [], sync: null, parte: [30, 60, 90, 20],
+    rally: { nombre: 'Rally Antiguo', hoja: 'Rally Antiguo', etapas: [
+      { n: 1, corto: 'Domingo', largo: 'Día 1', secciones: [{ nombre: 'Día 1 Mañana', tramos: [tr('TC1', 'Uno'), tr('TC2', evil)] }, { nombre: 'Día 1 Tarde', tramos: [tr('TC3', 'Tres')] }] },
+      { n: 2, corto: 'Lunes', largo: 'Día 2', secciones: [{ nombre: 'Día 2', tramos: [tr('TC4', 'Cuatro'), tr('TC5', 'Cinco')] }] },
+      { n: 3, corto: 'Martes', largo: 'Día 3', secciones: [{ nombre: 'Día 3', tramos: [tr('TC6', 'Seis')] }] },
+      { n: 4, corto: 'Miércoles', largo: 'Día 4', secciones: [{ nombre: 'Día 4', tramos: [tr('TC7', 'Siete')] }] }] } };
+  await prep(page); await page.addInitScript(o => { if (!sessionStorage.getItem('sembrado')) { sessionStorage.setItem('sembrado', '1'); localStorage.setItem('eventos.rally.v3', JSON.stringify(o)); } }, old);
+  await page.goto('./');
+  await expect(page.locator('#race')).toBeVisible(); await expect(page.locator('#rallyName')).toHaveText('Rally Antiguo');
+  await expect(page.locator('#etapas > li')).toHaveCount(4); await expect(page.locator('#parte li')).toHaveCount(4);
+  await expect(page.locator('#etapas > li').first()).toContainText('Día 1'); await expect(page.locator('#etapas > li').first()).toContainText('3 tramos');
+  await page.locator('#etapas summary').first().click(); await expect(page.locator('#etapas .secs').first()).toContainText('TC2');
+  await expect(page.locator('#etapas .secs').first()).toContainText('onerror'); expect(await page.locator('#race img').count()).toBe(0);   // se escapa
+  expect(await page.evaluate(() => window.__x)).toBeUndefined();
+  await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 1 · Domingo');
+  // su estructura (2 secciones de 2 y 1 tramos) sigue mandando en el plan: mismos resultados que en 3.4.0
+  await startStage(page, { h: 1, m: 0, go: false });
+  const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(SEEDS.inicio2, 1, 30, [2, 1], 3600e3);
+  expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.compacto]));
+  expect(plan.every(e => e.text.startsWith('Etapa 1 (Domingo): '))).toBe(true);
+  await page.reload(); await expect(page.locator('#rallyName')).toHaveText('Rally Antiguo'); await expect(page.locator('#stage')).toBeVisible();
 });
 
 test('rally cargado: etapas = días, parte en borrador con un % por etapa; en el móvil no se guardan pilotos ni tiempos', async ({ page }) => {
@@ -36,7 +74,7 @@ test('rally cargado: etapas = días, parte en borrador con un % por etapa; en el
   const raw = await page.evaluate(() => JSON.stringify(localStorage));
   for (const s of ['Ana Sintética', 'Bea Inventada', 'Ciro Ficticio', 'Coche X', 'dorsal', 'Dorsal']) expect(raw).not.toContain(s);
   // tras recargar sigue igual
-  await page.reload(); await expect(page.locator('#rallyName')).toHaveText('Rally Sintético');
+  await page.reload(); await expect(page.locator('#rallyName')).toHaveText('Rally');
   await expect(page.locator('#parte li').first().locator('b')).toHaveText(p[0] + ' %');
 });
 
@@ -59,8 +97,8 @@ test('«Otro parte» hasta publicar; publicar pide confirmación y lo bloquea (t
 test('parte para redes: solo el % de cada etapa; un solo botón «Compartir parte» (sin «Copiar parte»)', async ({ page }) => {
   await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
   const p = M.parte(SEEDS.seco, 3), t = await page.evaluate(() => window.Eventos.parteText());
-  expect(t.split('\n')).toEqual(['❄️ Parte meteorológico · Rally Sintético',
-    `Etapa 1 (Domingo · Día 1 · TC1–TC3): ${p[0]} % de probabilidad de nieve`, `Etapa 2 (Lunes · Día 2 · TC4–TC5): ${p[1]} % de probabilidad de nieve`, `Etapa 3 (Martes · Día 3 · TC6): ${p[2]} % de probabilidad de nieve`]);
+  expect(t.split('\n')).toEqual(['❄️ Parte meteorológico · Rally',
+    `Etapa 1 (Viernes): ${p[0]} % de probabilidad de nieve`, `Etapa 2 (Sábado): ${p[1]} % de probabilidad de nieve`, `Etapa 3 (Domingo): ${p[2]} % de probabilidad de nieve`]);
   expect(t).not.toMatch(/intensidad|nevadas|baja|media|alta|tramo [ABC]/i);
   await expect(page.locator('#copyBtn')).toHaveCount(0);
   await expect(page.locator('#shareParteBtn')).toBeVisible(); await expect(page.locator('#shareParteBtn')).toHaveText('Compartir parte');
@@ -91,7 +129,7 @@ test('Compartir parte: con navigator.share abre el menú de compartir; cancelar 
 
 test('comienzo de etapa: 2 h por defecto; dice que NIEVA y con qué intensidad; nevadas a su hora; pausa; igual al recargar', async ({ page }) => {
   await prep(page, { seed: SEEDS.inicio2, clock: true }); await page.goto('./'); await loadRally(page);
-  const res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [2, 1], 3600e3);
+  const res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [3, 3], 3600e3);
   await publishParte(page);
   await page.click('#nextBtn');
   await expect(page.locator('#startDlg')).toHaveJSProperty('open', true);
@@ -135,16 +173,15 @@ test('comienzo de etapa: 2 h por defecto; dice que NIEVA y con qué intensidad; 
   expect((await state(page)).run.plan).toEqual(st.run.plan);
 });
 
-test('tramos afectados en la app: el plan sale del modelo (semilla + etapa + nº), solo A/B/C, y la 2.ª mitad usa la 2.ª sección (1 tramo)', async ({ page }) => {
+test('tramos afectados en la app: el plan sale del modelo (semilla + etapa + nº), solo A/B/C, 2 secciones por mitades de duración (la sección no se muestra)', async ({ page }) => {
   await prep(page, { seed: SEEDS.segunda }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 1, m: 0, go: false });
-  const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(SEEDS.segunda, 1, M.parte(SEEDS.segunda, 3)[0], [2, 1], 3600e3); // sección 1: TC1, TC2; sección 2: TC3
+  const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(SEEDS.segunda, 1, M.parte(SEEDS.segunda, 3)[0], [3, 3], 3600e3); // 2 secciones de A, B, C
   expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.compacto]));
-  expect(plan.every(e => /^[ABC] ❄{1,3}( · [ABC] ❄{1,3}){0,2}$/.test(e.label) && !/ecci/i.test(e.label) && e.text === `Etapa 1 (Domingo): ${e.label}` + (e.at === 0 ? ' al comienzo' : ''))).toBe(true);
+  expect(plan.every(e => /^[ABC] ❄{1,3}( · [ABC] ❄{1,3}){0,2}$/.test(e.label) && !/ecci/i.test(e.label) && e.text === `Etapa 1 (Viernes): ${e.label}` + (e.at === 0 ? ' al comienzo' : ''))).toBe(true);
   const segunda = plan.filter(e => e.at > 1800e3), primera = plan.filter(e => e.at > 0 && e.at < 1800e3);
   expect(segunda.length).toBeGreaterThan(0); expect(primera.length).toBeGreaterThan(0);
-  expect(segunda.every(e => e.tramos.length === 1 && e.tramos[0].t === 'A' && /^A ❄{1,3}$/.test(e.label))).toBe(true); // 2.ª sección: 1 solo tramo
-  expect(primera.every(e => e.tramos.every(t => 'AB'.includes(t.t)))).toBe(true);                                                              // 1.ª sección: A y B
+  expect(plan.every(e => e.tramos.every(t => 'ABC'.includes(t.t)))).toBe(true);
   expect(plan.every(e => e.level === ['baja', 'media', 'alta'][Math.max(...e.tramos.map(t => ['baja', 'media', 'alta'].indexOf(t.nivel)))])).toBe(true);
   const again = await page.evaluate(() => { const R = window.Eventos.state; return window.Eventos.stagePlan(1, R.run.durationMs).plan.map(e => e.label); });
   expect(again).toEqual(plan.map(e => e.label)); // igual al recalcular (y en todos los aparatos: misma semilla)
@@ -152,7 +189,7 @@ test('tramos afectados en la app: el plan sale del modelo (semilla + etapa + nº
 
 test('diseño del aviso: parte izquierda igual; a la derecha una línea por tramo con letra y copos (baja 1, media 2, alta 3); sin texto «Nieve…»', async ({ page }) => {
   await prep(page, { seed: SEEDS.inicio2, clock: true }); await page.goto('./'); await loadRally(page);
-  const res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [2, 1], 3600e3);
+  const res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [3, 3], 3600e3);
   await startStage(page, { h: 1, m: 0, go: false });
   const card = page.locator('#current .ctext');
   expect(await lines(card)).toEqual(expLines(res.nevadas[0]));
@@ -174,11 +211,9 @@ test('diseño del aviso: parte izquierda igual; a la derecha una línea por tram
   await expect(page.locator('#current .ctime')).toContainText('hace');
 });
 test('diseño del aviso con 3 tramos: una línea cada uno, sin desbordes en móvil ni en escritorio', async ({ page }) => {
-  const sec = (d, tcs) => [`Rally Tres. ${d}`, tcs];
-  const xl = makeXlsx({ sheets: ['Rally Tres'], bodies: { 'Rally Tres': sheet({ name: 'Rally Tres', secs: [sec('Día 1 (Mañana)', ['TC1 Uno', 'TC2 Dos', 'TC3 Tres']), sec('Día 1 (Tarde)', ['TC4 Cuatro', 'TC5 Cinco', 'TC6 Seis'])] }) } });
-  const pick = (() => { for (let s = 1; s < 200000; s++) { const e = M.etapa(s, 1, M.parte(s, 1)[0], [3, 3]); if (e.inicio && e.nevadas[0].tramos.length === 3 && new Set(e.nevadas[0].tramos.map(t => t.nivel)).size === 3) return s; } throw new Error('sin semilla'); })();
-  await prep(page, { seed: pick }); await page.goto('./'); await loadRally(page, xl.path);
-  const res = M.etapa(pick, 1, M.parte(pick, 1)[0], [3, 3], 3600e3);
+  const pick = (() => { for (let s = 1; s < 200000; s++) { const e = M.etapa(s, 1, M.parte(s, 3)[0], [3, 3], 3600e3); if (e.inicio && e.nevadas[0].tramos.length === 3 && new Set(e.nevadas[0].tramos.map(t => t.nivel)).size === 3) return s; } throw new Error('sin semilla'); })();
+  await prep(page, { seed: pick }); await page.goto('./'); await loadRally(page);
+  const res = M.etapa(pick, 1, M.parte(pick, 3)[0], [3, 3], 3600e3);
   await startStage(page, { h: 1, m: 0, go: false });
   expect(await lines(page.locator('#current .ctext'))).toEqual(expLines(res.nevadas[0]));
   expect((await lines(page.locator('#current .ctext'))).length).toBe(3);
@@ -204,12 +239,12 @@ test('leer los tramos de avisos de otras versiones (texto 3.3.0 «Nieve tramos�
   expect(await page.evaluate(() => window.Eventos.tramosHTML({ label: 'Nevada alta' }))).toBe('Nevada alta');
 });
 
-test('3.3.2 el plan de la etapa respeta 15 min entre nevadas: etapa corta → solo las que caben, y no las que caerían a menos de 15 min', async ({ page }) => {
-  const seed = (() => { for (let s = 1; s < 200000; s++) { if (M.parte(s, 3)[0] < 80) continue; const lg = M.etapa(s, 1, M.parte(s, 3)[0], [2, 1], 600 * 60000); if (lg.nevadas.filter(x => x.f > 0).length >= 3) return s; } throw new Error('sin semilla'); })();
+test('3.4.0 el plan de la etapa respeta 15 min entre nevadas: etapa corta → solo las que caben, y no las que caerían a menos de 15 min', async ({ page }) => {
+  const seed = (() => { for (let s = 1; s < 200000; s++) { if (M.parte(s, 3)[0] < 80) continue; const lg = M.etapa(s, 1, M.parte(s, 3)[0], [3, 3], 600 * 60000); if (lg.nevadas.filter(x => x.f > 0).length >= 3) return s; } throw new Error('sin semilla'); })();
   await prep(page, { seed }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 0, m: 20, go: false });
   const plan = await page.evaluate(() => window.Eventos.state.run.plan), D = 20 * 60000;
-  const res = M.etapa(seed, 1, M.parte(seed, 3)[0], [2, 1], D);
+  const res = M.etapa(seed, 1, M.parte(seed, 3)[0], [3, 3], D);
   expect(plan.map(e => e.at)).toEqual(res.nevadas.map(x => Math.round(x.f * D)));
   expect(plan.map(e => e.label)).toEqual(res.nevadas.map(x => x.compacto));
   const dur = plan.filter(e => e.at > 0).map(e => e.at);
@@ -219,7 +254,7 @@ test('3.3.2 el plan de la etapa respeta 15 min entre nevadas: etapa corta → so
 });
 test('etapa que empieza seca: NO NIEVA y más tarde puede nevar; sin nieve: no nieva en toda la etapa', async ({ page }) => {
   await prep(page, { seed: SEEDS.secoLuego, clock: true }); await page.goto('./'); await loadRally(page);
-  const res = M.etapa(SEEDS.secoLuego, 1, M.parte(SEEDS.secoLuego, 3)[0], [2, 1], 3600e3);
+  const res = M.etapa(SEEDS.secoLuego, 1, M.parte(SEEDS.secoLuego, 3)[0], [3, 3], 3600e3);
   await startStage(page, { h: 1, m: 0 });
   await expect(page.locator('#startRes')).toHaveText('Comienzo de etapa: NO NIEVA');
   await expect(page.locator('#goBtn')).toBeHidden();
@@ -293,8 +328,8 @@ test('etapa sin nieve, finalizar etapa (con confirmación), siguiente etapa y fi
   await expect(page.locator('#startRes')).toHaveText('Comienzo de etapa: NO NIEVA');
   await page.clock.runFor(31 * MIN);
   await expect(page.locator('#history li')).toHaveText(['Sin nevadas todavía']);
-  await expect(page.locator('#stageTitle')).toHaveText(/Etapa 1 · Domingo · terminada/);
-  await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 2 · Lunes');
+  await expect(page.locator('#stageTitle')).toHaveText(/Etapa 1 · Viernes · terminada/);
+  await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 2 · Sábado');
   await startStage(page); await openMore(page);
   page.once('dialog', d => d.dismiss()); await page.click('#endStageBtn');
   await expect(page.locator('#endStageBtn')).toBeVisible();
@@ -355,26 +390,18 @@ test('duración de la etapa: validación y límites (máx. 48:00)', async ({ pag
   await expect(page.locator('#remaining')).toHaveText(/^4[78]:/);
 });
 
-test('archivo que no es Excel: mensaje claro y se puede volver a intentar', async ({ page }) => {
-  await prep(page); await page.goto('./');
-  await page.setInputFiles('#fileIn', { name: 'rally.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('esto no es un excel') });
-  await expect(page.locator('#loadErr')).toContainText('No se pudo leer el archivo');
-  await expect(page.locator('#load')).toHaveJSProperty('open', false);
-  await loadRally(page);
-});
-
-test('XSS: nombres del Excel y datos guardados se escapan y no ejecutan', async ({ page }) => {
+test('XSS: el nombre del rally y los datos guardados se escapan y no ejecutan', async ({ page }) => {
   await prep(page); await page.goto('./');
   const evil = '<img src=x onerror="window.__x=1">';
-  const xl = makeXlsx({ sheets: ['R'], bodies: { R: sheet({ name: 'Rally ' + evil, secs: [[`Rally ${evil}. Día 1`, ['TC1 ' + evil]]] }) } });
-  await loadRally(page, xl.path);
+  await loadRally(page, evil);
   await page.waitForTimeout(300);
   expect(await page.evaluate(() => window.__x)).toBeUndefined();
   await expect(page.locator('#rallyName')).toContainText('<img');
   expect(await page.locator('#race img').count()).toBe(0);
   await page.locator('#etapas summary').first().click();
-  await expect(page.locator('#etapas .secs')).toContainText('onerror');
   expect(await page.locator('#race img').count()).toBe(0);
+  await page.reload(); await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__x)).toBeUndefined(); expect(await page.locator('#race img').count()).toBe(0);
 });
 
 test('estado guardado inválido se descarta; el de la versión 2.0 (eventos.race.v1) no se toca', async ({ page }) => {
@@ -392,9 +419,9 @@ test('fuera pinchazos, tramos simultáneos, tipo, frecuencia y ajustes', async (
   await expect(page.locator('#setBtn')).toHaveCount(0);
 });
 
-test('accesibilidad: región viva, nombres y botón de carga con teclado', async ({ page }) => {
+test('accesibilidad: región viva, nombres y campo de nombre con etiqueta', async ({ page }) => {
   await prep(page); await page.goto('./');
-  await expect(page.locator('#fileBtn')).toHaveAttribute('role', 'button');
+  await expect(page.locator('#rallyNameIn')).toHaveAccessibleName(/Nombre del rally/); await expect(page.locator('#createBtn')).toHaveAccessibleName('Crear rally');
   await expect(page.locator('#current')).toHaveAttribute('aria-live', 'assertive');
   await loadRally(page); await expect(page.locator('#raceClose')).toHaveAccessibleName(/Cerrar rally/);
   await publishParte(page);
@@ -452,11 +479,11 @@ test('notificación con etiqueta única por nevada y aviso de móvil bloqueado',
   await startStage(page, { h: 0, m: 5 });
   const lastAt = await page.evaluate(() => window.Eventos.state.run.plan.at(-1).at);
   await page.clock.runFor(lastAt + 2000);
-  const n = await page.evaluate(() => window.__n), res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [2, 1], 5 * 60e3);
+  const n = await page.evaluate(() => window.__n), res = M.etapa(SEEDS.inicio2, 1, M.parte(SEEDS.inicio2, 3)[0], [3, 3], 5 * 60e3);
   expect(n.length).toBe(res.nevadas.length);
   expect(new Set(n.map(x => x[1])).size).toBe(n.length);
   expect(n[0][0]).toBe(`❄ Comienzo etapa 1 · ${res.nevadas[0].compacto}`);
-  expect(n[1][0]).toBe(`❄ Etapa 1 (Domingo): ${res.nevadas[1].compacto}`); expect(n[0][2]).toBe('Etapa 1 · al comienzo');
+  expect(n[1][0]).toBe(`❄ Etapa 1 (Viernes): ${res.nevadas[1].compacto}`); expect(n[0][2]).toBe('Etapa 1 · al comienzo');
   expect(n.slice(1).every(x => /^❄ /.test(x[0]) && !x[0].includes('Comienzo'))).toBe(true);
 });
 
@@ -466,8 +493,8 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
   await prep(p, { seed: SEEDS.inicio2 }); await p.goto('./'); await p.waitForTimeout(300);
   const noOverflow = () => p.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   expect(await noOverflow()).toBe(true);
-  await loadExcel(p); expect(await noOverflow()).toBe(true);
-  await p.click('#loadGo'); expect(await noOverflow()).toBe(true);
+  await p.fill('#rallyNameIn', 'Rally con un nombre bastante largo para probar el desborde 123456789'); expect(await noOverflow()).toBe(true);
+  await p.click('#createBtn'); expect(await noOverflow()).toBe(true);
   await p.locator('#etapas summary').first().click(); expect(await noOverflow()).toBe(true);
   await startStage(p); expect(await noOverflow()).toBe(true);
   await openMore(p); expect(await noOverflow()).toBe(true);
@@ -481,11 +508,12 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
 test('service worker: versión coherente, solo borra sus cachés «eventos-» y no toca /v2/', async ({ page }) => {
   await prep(page); await page.goto('./');
   const sw = await (await page.request.get('sw.js')).text(), v = sw.match(/'eventos-v(\d+\.\d+\.\d+)'/)[1];
-  expect(v).toBe('3.3.2');
+  expect(v).toBe('3.4.0');
   const html = await (await page.request.get('./')).text();
-  for (const f of ['app.js', 'style.css', 'xlsx.js', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
+  for (const f of ['app.js', 'style.css', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
   expect(html).toContain('name="app-version" content="' + v + '"');
-  expect(sw).toContain("'xlsx.js','modelo.js'");
+  expect(sw).not.toContain('xlsx.js'); expect(sw).toContain("'app.js','modelo.js'");
+  expect(html).not.toContain('xlsx.js');
   const vm = require('vm');
   const run = url => { const h = {}; let responded = false;
     vm.runInNewContext(sw, { self: { addEventListener: (t, f) => { h[t] = f; }, registration: { scope: 'https://x.github.io/eventos/' } }, caches: {}, location: { origin: 'https://x.github.io', href: 'https://x.github.io/eventos/sw.js' }, Request: class {}, fetch: () => new Promise(() => {}), URL });
@@ -495,19 +523,19 @@ test('service worker: versión coherente, solo borra sus cachés «eventos-» y 
   expect(run('https://x.github.io/eventos/v2/app.js')).toBe(false);
 });
 
-test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.3.2', async ({ page }) => {
+test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.4.0', async ({ page }) => {
   await prep(page); await page.goto('./'); await page.evaluate(() => navigator.serviceWorker.ready);
   await page.goto('v2/');
   await expect(page.locator('meta[name=app-version]')).toHaveAttribute('content', '2.0.0');
   await expect(page.locator('#startBtn')).toBeVisible(); await expect(page.locator('.seg[data-name=type]')).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('./'))?.scope || '').catch(() => ''), { timeout: 15000 }).toMatch(/\/v2\/$/);
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.3.2']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.0']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   // la 2.0 sigue funcionando (rally local)
   await page.fill('#hours', '0'); await page.fill('#minutes', '5'); await page.click('#startBtn'); await expect(page.locator('#race')).toBeVisible();
   await page.goto('./'); await expect(page.locator('#setup')).toBeVisible(); // la 3.0 no ve el rally de la 2.0
   await page.reload();
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.3.2']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.0']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   const v2sw = await (await page.request.get('v2/sw.js')).text();
   expect(v2sw).toContain("const CACHE = 'eventos2-v2.0.0'"); expect(v2sw).toContain("k.startsWith('eventos2-')");
