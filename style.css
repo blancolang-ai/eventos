@@ -104,7 +104,7 @@ dialog{max-height:calc(100dvh - 24px);overflow:auto;width:min(520px,calc(100vw -
 header{padding-top:max(16px,env(safe-area-inset-top))}
 .hbtns{top:max(12px,env(safe-area-inset-top))}
 /* 2.0.0: código de rally y avisos push */
-.codebox{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;background:#14324a;border:1px solid #2f5878;border-radius:10px;padding:10px 12px;margin:8px 0}
+.codebox{display:flex;flex-wrap:nowrap;align-items:center;justify-content:space-between;gap:8px;background:#14324a;border:1px solid #2f5878;border-radius:10px;padding:10px 12px;margin:8px 0}
 .codebox b{font-size:1.5rem;letter-spacing:.12em;font-variant-numeric:tabular-nums;color:#fff;white-space:nowrap}
 .codebox small:empty{display:none}
 .codebox #shareBtn{padding:8px 12px;min-height:44px}
@@ -198,3 +198,9 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 #rallyNameIn{width:100%;box-sizing:border-box;padding:14px;font-size:1.2rem;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:10px}
 #rallyNameIn:focus-visible{outline:3px solid var(--ice);outline-offset:2px}
 #createBtn{margin-top:18px}
+/* 3.4.1: código y «Compartir rally» en una sola línea, compactos */
+.codebox{padding:6px 10px}
+.codebox .codeline{display:flex;align-items:baseline;gap:8px;min-width:0}
+.codebox .codeline span{color:var(--mut);font-size:.8rem;text-transform:uppercase;letter-spacing:.06em}
+.codebox b{font-size:1.35rem}
+.codebox #shareBtn{flex:none;white-space:nowrap}

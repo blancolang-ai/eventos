@@ -2,7 +2,7 @@
 PWA (HTML/CSS/JS sin frameworks) para crear un rally de 3 etapas (viernes, sábado y domingo), sacar un **parte meteorológico** por etapa y, al pulsar «Comienzo etapa X», anunciar las **nevadas** (harina) de esa etapa, en qué **tramos** (A, B y/o C) y con qué intensidad por tramo: **baja, media o alta**.
 En vivo: https://blancolang-ai.github.io/eventos/ · Versión anterior (2.0.0, congelada): https://blancolang-ai.github.io/eventos/v2/
 
-Versión: 3.4.0 (versionado semántico; hasta la v13 se usaba un número entero).
+Versión: 3.4.1 (versionado semántico; hasta la v13 se usaba un número entero).
 
 ## Cómo funciona
 - **Crear rally (3.4.0)**: solo el nombre (opcional; por defecto «Rally», máx. 60 caracteres). Ya no se carga ningún Excel (se quitó el botón, la elección de pestaña, el lector zip/inflate `xlsx.js` y su prueba contra `parser.js` de WRS-Live). Estructura fija: **3 etapas** (Viernes, Sábado, Domingo), cada una con **2 secciones** y en cada sección los tramos **A, B y C** (la nieve solo cae en A, B y C). Los rallies creados antes con Excel (guardados en el aparato o en el servidor) siguen abriendo con su estructura.
@@ -66,3 +66,4 @@ Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignor
 - **3.3.1, historial**: al finalizar la etapa solo entran en el historial las nevadas que ya habían caído según el crono (antes se colaban las del plan que aún no habían ocurrido). El Worker filtra y conserva los tramos de cada nevada (compatible con clientes 3.x anteriores).
 - **3.3.2, separación de 15 min**: la separación mínima entre nevadas de durante la etapa sube de ≈ 3 min (2,5 % de la duración) a 15 min fijos. El motor recibe la duración (`M.etapa(semilla, n, %, secciones, durMs)`; por defecto 2 h). Solo cambia el cliente: el Worker no se toca.
 - **3.4.0, sin Excel**: crear rally = nombre + «Crear rally»; 3 etapas fijas (Viernes, Sábado, Domingo) × 2 secciones × tramos A, B, C. El modelo de nieve no cambia (mismos resultados que 3.3.2 con la misma semilla). Compatibilidad: los rallies guardados de versiones 3.0–3.3 (con su estructura del Excel) se abren igual, también los del servidor; el Worker no cambia (acepta tramos sin nombre).
+- **3.4.1, pantalla del rally**: el código del rally y «Compartir rally» van en una sola línea compacta (caben en 390 px). Los avisos de pantalla bloqueada (notificaciones, «Mantener pantalla encendida», interruptor de avisos) pasan al final de la pantalla, debajo del historial y de «Nuevo rally». Solo cambia el cliente: el Worker no se toca.

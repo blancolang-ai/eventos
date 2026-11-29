@@ -347,6 +347,29 @@ test('pantalla del rally con código: sin desbordamiento horizontal y botones vi
   page.on('dialog', d => d.accept()); await page.click('#newBtn');
 });
 
+test('3.4.1: el código y «Compartir rally» van en una sola línea, compactos, en móvil (390 px) y en escritorio', async ({ page }) => {
+  await host(page, SEEDS.seco);
+  await expect(page.locator('#shareBtn')).toHaveText('Compartir rally');
+  for (const [w, h] of [[390, 844], [375, 667], [1280, 800]]) {
+    await page.setViewportSize({ width: w, height: h });
+    const m = await page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(), b = r('#codeBox'), c = r('#codeVal'), s = r('#shareBtn'), l = r('#codeBox .codeline');
+      return { box: [b.left, b.right, b.top, b.bottom], code: [c.left, c.right, c.top, c.bottom], btn: [s.left, s.right, s.top, s.bottom], line: [l.left, l.right], over: document.documentElement.scrollWidth - document.documentElement.clientWidth, h: b.height }; });
+    expect(m.over).toBeLessThanOrEqual(0);
+    expect(m.code[0]).toBeGreaterThanOrEqual(m.box[0]); expect(m.btn[1]).toBeLessThanOrEqual(m.box[1] + 0.5);
+    expect(m.code[1]).toBeLessThanOrEqual(m.btn[0] + 0.5);                                   // código a la izquierda del botón
+    expect(m.code[2]).toBeGreaterThanOrEqual(m.box[2]); expect(m.code[3]).toBeLessThanOrEqual(m.box[3]);
+    expect(m.btn[2]).toBeGreaterThanOrEqual(m.box[2]); expect(m.btn[3]).toBeLessThanOrEqual(m.box[3]);
+    expect(m.btn[2]).toBeLessThan(m.code[3]); expect(m.code[2]).toBeLessThan(m.btn[3]);       // se solapan en vertical = misma fila
+    expect(m.h).toBeLessThanOrEqual(64);                                                      // una sola fila compacta
+    await expect(page.locator('#codeBox [role=group]')).toHaveAccessibleName('Código del rally');
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('#codeVal')).toHaveText(codeRe);
+  await page.evaluate(() => { Object.defineProperty(navigator, 'share', { value: undefined, configurable: true }); navigator.clipboard.writeText = () => Promise.resolve(); });
+  await page.click('#shareBtn'); await expect(page.locator('#shareBtn')).toHaveText('Copiado'); await expect(page.locator('#shareBtn')).toHaveText('Compartir rally', { timeout: 4000 });
+  page.on('dialog', d => d.accept()); await page.click('#newBtn');
+});
+
 test('meta push-api apunta al servidor desplegado', async ({ page }) => {
   await page.goto('/');
   expect(await page.locator('meta[name=push-api]').getAttribute('content')).toBe('https://eventos-push.blancolang.workers.dev');

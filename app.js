@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.4.0: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.4.1: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
@@ -612,7 +612,7 @@ function init() {
   };
   $('#shareBtn').onclick = async () => {
     const c = fmtCode(R && R.sync && R.sync.code), t = `Código del rally de Eventos: ${c}`;
-    try { if (navigator.share) return await navigator.share({ text: t }); await navigator.clipboard.writeText(c); $('#shareBtn').textContent = 'Copiado'; setTimeout(() => $('#shareBtn').textContent = 'Compartir código', 2000); } catch {}
+    try { if (navigator.share) return await navigator.share({ text: t }); await navigator.clipboard.writeText(c); $('#shareBtn').textContent = 'Copiado'; setTimeout(() => $('#shareBtn').textContent = 'Compartir rally', 2000); } catch {}
   };
   if (navigator.serviceWorker) navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.type === 'push') { pollRally(); tick(); } });
   window.addEventListener('online', () => { flush(); retryFinish(); hostCreate(); pollRally(); });

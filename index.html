@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="app-version" content="3.4.0">
+<meta name="app-version" content="3.4.1">
 <!-- Dirección del servidor de avisos (Cloudflare Worker). Vacía = sin avisos push ni rallies compartidos (todo local). -->
 <meta name="push-api" content="https://eventos-push.blancolang.workers.dev">
 <meta name="theme-color" content="#0f2233">
@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Eventos">
-<link rel="stylesheet" href="style.css?v=3.4.0">
+<link rel="stylesheet" href="style.css?v=3.4.1">
 </head>
 <body>
 <header>
@@ -44,8 +44,8 @@
 
 <section id="race" class="screen hidden">
   <div class="racehead"><h2 id="rallyName" class="rname"></h2><button id="raceClose" class="ghost" aria-label="Cerrar rally" title="Cerrar rally"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
-  <div id="codeBox" class="codebox hidden"><div><span>Código del rally</span> <b id="codeVal"></b></div>
-    <button id="shareBtn" class="ghost">Compartir código</button></div>
+  <div id="codeBox" class="codebox hidden"><div class="codeline" role="group" aria-label="Código del rally"><span aria-hidden="true">Código</span> <b id="codeVal"></b></div>
+    <button id="shareBtn" class="ghost">Compartir rally</button></div>
   <p id="syncNote" class="note hidden" role="status"></p>
 
   <div id="stage" class="hidden">
@@ -93,15 +93,15 @@
   </div>
   </details>
 
+  <h3 id="lbl-hist">Historial</h3>
+  <ol id="history" class="history" aria-labelledby="lbl-hist"></ol>
+  <button id="newBtn" class="danger big">Nuevo rally</button>
   <p id="pushOk" class="okbox hidden">🔔 Avisos con pantalla bloqueada activos: las nevadas llegarán aunque el móvil esté bloqueado (con el tono normal de notificación). Con la app abierta, al comienzo suena un timbre corto de dos notas y, en las nevadas de durante la etapa, la alarma fuerte.</p>
   <p id="bgWarn" class="note">⚠️ Con el móvil bloqueado o la app en segundo plano, las alertas no llegan a tiempo: aparecen al volver a la app. Mantén la app abierta y activa «Mantener pantalla encendida».</p>
   <p id="notifStatusRace" class="note hidden" role="status"></p>
   <label class="toggle"><input type="checkbox" id="wakeToggle"> Mantener pantalla encendida</label>
   <label class="toggle hidden" id="pushRowRace"><input type="checkbox" id="pushToggleRace" checked> Avisos con pantalla bloqueada</label>
   <button id="notifBtn" class="ghost hidden">Activar notificaciones</button>
-  <h3 id="lbl-hist">Historial</h3>
-  <ol id="history" class="history" aria-labelledby="lbl-hist"></ol>
-  <button id="newBtn" class="danger big">Nuevo rally</button>
 </section>
 </main>
 
@@ -142,7 +142,7 @@
   <p id="startErr" class="err" role="alert"></p>
   <div class="setactions"><button type="button" id="startCancel">Cancelar</button><button id="startGo" class="primary">Comenzar</button></div>
 </dialog>
-<script src="modelo.js?v=3.4.0"></script>
-<script src="app.js?v=3.4.0"></script>
+<script src="modelo.js?v=3.4.1"></script>
+<script src="app.js?v=3.4.1"></script>
 </body>
 </html>

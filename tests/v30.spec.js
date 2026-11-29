@@ -1,4 +1,4 @@
-// 3.4.0: rally creado con el nombre (3 etapas fijas), parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Datos sintéticos.
+// 3.4.1: rally creado con el nombre (3 etapas fijas), parte meteorológico, comienzo de etapa y nevadas. Sin servidor (API 'off'). Datos sintéticos.
 const { test, expect } = require('@playwright/test');
 const { lines, expLines, prep, loadRally, startStage, publishParte, openMore, SEEDS, M } = require('./fixtures/ui.js');
 const MIN = 60e3;
@@ -54,7 +54,7 @@ test('rallies de versiones anteriores (creados con Excel, 3.0–3.3) guardados e
   await expect(page.locator('#etapas .secs').first()).toContainText('onerror'); expect(await page.locator('#race img').count()).toBe(0);   // se escapa
   expect(await page.evaluate(() => window.__x)).toBeUndefined();
   await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 1 · Domingo');
-  // su estructura (2 secciones de 2 y 1 tramos) sigue mandando en el plan: mismos resultados que en 3.4.0
+  // su estructura (2 secciones de 2 y 1 tramos) sigue mandando en el plan: mismos resultados que en 3.4.1
   await startStage(page, { h: 1, m: 0, go: false });
   const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(SEEDS.inicio2, 1, 30, [2, 1], 3600e3);
   expect(plan.map(e => [e.at, e.label])).toEqual(res.nevadas.map(x => [Math.round(x.f * 3600e3), x.compacto]));
@@ -239,7 +239,7 @@ test('leer los tramos de avisos de otras versiones (texto 3.3.0 «Nieve tramos�
   expect(await page.evaluate(() => window.Eventos.tramosHTML({ label: 'Nevada alta' }))).toBe('Nevada alta');
 });
 
-test('3.4.0 el plan de la etapa respeta 15 min entre nevadas: etapa corta → solo las que caben, y no las que caerían a menos de 15 min', async ({ page }) => {
+test('3.4.1 el plan de la etapa respeta 15 min entre nevadas: etapa corta → solo las que caben, y no las que caerían a menos de 15 min', async ({ page }) => {
   const seed = (() => { for (let s = 1; s < 200000; s++) { if (M.parte(s, 3)[0] < 80) continue; const lg = M.etapa(s, 1, M.parte(s, 3)[0], [3, 3], 600 * 60000); if (lg.nevadas.filter(x => x.f > 0).length >= 3) return s; } throw new Error('sin semilla'); })();
   await prep(page, { seed }); await page.goto('./'); await loadRally(page);
   await startStage(page, { h: 0, m: 20, go: false });
@@ -280,6 +280,20 @@ async function assertStickyCtrls(page) {
 }
 
 
+test('3.4.1: los avisos de pantalla bloqueada, «Mantener pantalla encendida» y las notificaciones van al final, debajo del historial', async ({ page }) => {
+  await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
+  const ids = ['#bgWarn', '#wakeToggle', '#pushOk', '#pushRowRace', '#notifBtn', '#notifStatusRace'];
+  const pos = await page.evaluate(ids => { const q = s => document.querySelector(s), h = q('#history'), n = q('#newBtn'), all = [...q('#race').querySelectorAll('*')];
+    return { histAntes: ids.map(s => !!(h.compareDocumentPosition(q(s)) & Node.DOCUMENT_POSITION_FOLLOWING)), newAntes: ids.map(s => !!(n.compareDocumentPosition(q(s)) & Node.DOCUMENT_POSITION_FOLLOWING)),
+      ultimo: all.filter(e => ids.includes('#' + e.id)).length, bgTop: q('#bgWarn').getBoundingClientRect().top, histBottom: h.getBoundingClientRect().bottom, wakeTop: q('#wakeToggle').getBoundingClientRect().top }; }, ids);
+  expect(pos.histAntes).toEqual(ids.map(() => true));  // todos después del historial
+  expect(pos.newAntes).toEqual(ids.map(() => true));   // y de «Nuevo rally»: abajo del todo
+  expect(pos.bgTop).toBeGreaterThanOrEqual(pos.histBottom); expect(pos.wakeTop).toBeGreaterThan(pos.bgTop);
+  // arriba, tras el nombre y el parte, ya no hay avisos de pantalla bloqueada antes del historial
+  const antes = await page.evaluate(() => { const h = document.querySelector('#history'); return [...document.querySelectorAll('#race > *')].filter(e => h.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_PRECEDING && /bloquead|encendida|notificaciones/i.test(e.textContent) && !e.contains(h) && !e.querySelector('#moreInner') ).map(e => e.id || e.tagName); });
+  expect(antes).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
 test('no se puede empezar una etapa hasta publicar el parte', async ({ page }) => {
   await prep(page, { seed: SEEDS.seco }); await page.goto('./'); await loadRally(page);
   await expect(page.locator('#parteTag')).toHaveText('Borrador');
@@ -508,7 +522,7 @@ for (const [w, h] of [[390, 844], [1280, 800]]) test(`layout ${w}x${h} sin desbo
 test('service worker: versión coherente, solo borra sus cachés «eventos-» y no toca /v2/', async ({ page }) => {
   await prep(page); await page.goto('./');
   const sw = await (await page.request.get('sw.js')).text(), v = sw.match(/'eventos-v(\d+\.\d+\.\d+)'/)[1];
-  expect(v).toBe('3.4.0');
+  expect(v).toBe('3.4.1');
   const html = await (await page.request.get('./')).text();
   for (const f of ['app.js', 'style.css', 'modelo.js']) expect(html).toContain(f + '?v=' + v);
   expect(html).toContain('name="app-version" content="' + v + '"');
@@ -523,19 +537,19 @@ test('service worker: versión coherente, solo borra sus cachés «eventos-» y 
   expect(run('https://x.github.io/eventos/v2/app.js')).toBe(false);
 });
 
-test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.4.0', async ({ page }) => {
+test('copia congelada de 2.0.0 en /v2/: funciona con su propio service worker y caché, sin chocar con 3.4.1', async ({ page }) => {
   await prep(page); await page.goto('./'); await page.evaluate(() => navigator.serviceWorker.ready);
   await page.goto('v2/');
   await expect(page.locator('meta[name=app-version]')).toHaveAttribute('content', '2.0.0');
   await expect(page.locator('#startBtn')).toBeVisible(); await expect(page.locator('.seg[data-name=type]')).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('./'))?.scope || '').catch(() => ''), { timeout: 15000 }).toMatch(/\/v2\/$/);
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.0']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.1']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   // la 2.0 sigue funcionando (rally local)
   await page.fill('#hours', '0'); await page.fill('#minutes', '5'); await page.click('#startBtn'); await expect(page.locator('#race')).toBeVisible();
   await page.goto('./'); await expect(page.locator('#setup')).toBeVisible(); // la 3.0 no ve el rally de la 2.0
   await page.reload();
-  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.0']));
+  await expect.poll(() => page.evaluate(() => caches.keys()).catch(() => []), { timeout: 15000 }).toEqual(expect.arrayContaining(['eventos2-v2.0.0', 'eventos-v3.4.1']));
   await page.waitForLoadState('load'); await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller).catch(() => false), { timeout: 15000 }).toBe(true);
   const v2sw = await (await page.request.get('v2/sw.js')).text();
   expect(v2sw).toContain("const CACHE = 'eventos2-v2.0.0'"); expect(v2sw).toContain("k.startsWith('eventos2-')");
