@@ -11,7 +11,7 @@ test('determinista: misma semilla y etapa = mismo parte y mismo resultado; otra 
   let distinto = 0; for (const s of seeds.slice(0, 500)) if (JSON.stringify(M.etapa(s, 1, 50)) !== JSON.stringify(M.etapa(s, 2, 50))) distinto++;
   expect(distinto).toBeGreaterThan(300);
   expect(M.START_SNOW_FACTOR).toBe(0.5);
-  expect(M.MIN_SEP).toBe(3 / 120);
+  expect(M.MIN_SEP).toBe(15 * 60000); // 3.3.2: 15 min entre nevadas de durante la etapa
 });
 test('parte: múltiplos de 10 entre 10 y 90, repartidos por igual', () => {
   const c = {}; for (const s of seeds) for (const p of M.parte(s, 3)) c[p] = (c[p] || 0) + 1;
@@ -36,7 +36,7 @@ for (const p of [10, 20, 30, 40, 50, 60, 70, 80, 90]) test(`Monte Carlo ${p} %: 
     enCurso.forEach((x, i) => {
       x.tramos.forEach(t => lvDur[t.nivel]++);
       if (x.f <= 0 || x.f > 1) bad.push(['fuera de (0, 1]', s]);
-      if (i && x.f - enCurso[i - 1].f < M.MIN_SEP - 1e-12) bad.push(['separación', s]);
+      if (i && Math.round(x.f * 7200000) - Math.round(enCurso[i - 1].f * 7200000) < M.MIN_SEP) bad.push(['separación', s]);
     });
   }
   expect(bad).toEqual([]);
@@ -88,11 +88,11 @@ test('intensidad por tramo independiente del nº de nevadas y del comienzo (1/3 
 // ---------- 3.3: tramos afectados ----------
 const ETAPAS = []; for (const s of seeds.slice(0, 3000)) for (const [p, secs] of [[90, [3, 3]], [60, [2, 1]], [50, [4, 5]], [90, [1, 1, 1]]]) ETAPAS.push({ s, secs, r: M.etapa(s, 1 + (s % 3), p, secs) });
 const nev = ETAPAS.flatMap(e => e.r.nevadas.map(x => ({ ...x, secs: e.secs })));
-test('3.3 no cambia si ni cuándo nieva: mismas fracciones y comienzo que el modelo 3.2.0 (valores fijados)', () => {
+test('3.3.2 si y cuándo nieva (valores fijados con 15 min de separación; el comienzo y el nº sorteado no cambian respecto a 3.3.1)', () => {
   expect(M.etapa(11, 1, 50).nevadas.map(x => x.f)).toEqual([]);
-  expect(M.etapa(22, 2, 70).nevadas.map(x => +x.f.toFixed(6))).toEqual([0.286839, 0.407847, 0.74337, 0.958754]);
-  expect(M.etapa(33, 3, 90).nevadas.map(x => +x.f.toFixed(6))).toEqual([0, 0.091204, 0.387607, 0.520145]);
-  expect(M.etapa(44, 1, 30).nevadas.map(x => +x.f.toFixed(6))).toEqual([0.514472]);
+  expect(M.etapa(22, 2, 70).nevadas.map(x => +x.f.toFixed(6))).toEqual([0.179373, 0.379987, 0.714642, 0.974227]);
+  expect(M.etapa(33, 3, 90).nevadas.map(x => +x.f.toFixed(6))).toEqual([0, 0.068529, 0.41579, 0.640175]);
+  expect(M.etapa(44, 1, 30).nevadas.map(x => +x.f.toFixed(6))).toEqual([0.51454]);
   // y no depende de los tramos de las secciones
   let bad = 0; for (const s of seeds.slice(0, 3000)) if (JSON.stringify(M.etapa(s, 2, 70, [1, 1]).nevadas.map(x => x.f)) !== JSON.stringify(M.etapa(s, 2, 70, [3, 3]).nevadas.map(x => x.f))) bad++;
   expect(bad).toBe(0);
@@ -176,4 +176,47 @@ test('3.3.1 copos por intensidad y texto compacto «A ❄❄ · C ❄»', () => 
   expect(M.compacto([{ t: 'A', nivel: 'alta' }, { t: 'B', nivel: 'alta' }, { t: 'C', nivel: 'baja' }])).toBe('A ❄❄❄ · B ❄❄❄ · C ❄');
   let bad = 0; for (const x of nev) if (x.compacto !== M.compacto(x.tramos) || !/^[ABC] ❄{1,3}( · [ABC] ❄{1,3}){0,2}$/.test(x.compacto)) bad++;
   expect(bad).toBe(0);
+});
+
+// ---------- 3.3.2: separación mínima de 15 min entre nevadas de durante la etapa ----------
+const MIN = 60000, DURS = [1, 2, 5, 10, 14, 15, 16, 20, 29, 30, 31, 45, 46, 60, 90, 120, 240, 720].map(m => m * MIN);
+const enCursoMs = (r, D) => r.nevadas.filter(x => x.f > 0).map(x => Math.round(x.f * D));
+const cabe = D => Math.max(1, Math.ceil((D - 1000) / (M.MIN_SEP + 1)));
+test('3.3.2 nunca menos de 15 min entre nevadas (en ms ya redondeados), ni a t=0 ni pasado el final, con cualquier duración y parte', () => {
+  const bad = [];
+  for (const D of DURS) for (const p of [20, 50, 80, 90]) for (const s of seeds.slice(0, 4000)) {
+    const r = M.etapa(s, 1 + (s % 3), p, [4, 4], D), at = enCursoMs(r, D);
+    if (at.length > cabe(D)) bad.push(['demasiadas', D, s]);
+    if (at.length && (at[0] < 1000 || at[at.length - 1] > D)) bad.push(['fuera de (0, dur]', D, s]);
+    for (let i = 1; i < at.length; i++) if (at[i] - at[i - 1] < 15 * MIN) bad.push(['< 15 min', D, s, at]);
+  }
+  expect(bad.slice(0, 5)).toEqual([]);
+});
+test('3.3.2 si no caben con 15 min, se colocan solo las que caben: <15 min → 1, 16–30 → 2, 31–45 → 3, 46 min o más → hasta 4 (determinista)', () => {
+  const max = D => Math.max(0, ...seeds.slice(0, 20000).map(s => enCursoMs(M.etapa(s, 1, 90, [4, 4], D), D).length));
+  expect([1, 2, 5, 14, 15].map(m => max(m * MIN))).toEqual([1, 1, 1, 1, 1]);
+  expect([16, 20, 30].map(m => max(m * MIN))).toEqual([2, 2, 2]);
+  expect([31, 45].map(m => max(m * MIN))).toEqual([3, 3]);
+  expect([46, 60, 120].map(m => max(m * MIN))).toEqual([4, 4, 4]);
+  // con la misma semilla: nº = min(sorteadas, caben) y los tramos de cada aviso no cambian con la duración
+  const bad = [];
+  for (const s of seeds.slice(0, 5000)) {
+    const L = M.etapa(s, 1, 90, [4, 4], 720 * MIN);
+    for (const m of [10, 20, 40]) {
+      const r = M.etapa(s, 1, 90, [4, 4], m * MIN), enL = L.nevadas.filter(x => x.f > 0), enR = r.nevadas.filter(x => x.f > 0);
+      if ((L.inicio || null) !== (r.inicio || null)) bad.push(['comienzo', s]);
+      if (enR.length !== Math.min(enL.length, cabe(m * MIN))) bad.push(['nº', s, m]);
+      r.nevadas.forEach((x, i) => { if (x.compacto !== L.nevadas[i].compacto) bad.push(['tramos', s, m, i]); });
+    }
+    if (JSON.stringify(M.etapa(s, 1, 90, [4, 4], 20 * MIN)) !== JSON.stringify(M.etapa(s, 1, 90, [4, 4], 20 * MIN))) bad.push(['determinista', s]);
+  }
+  expect(bad.slice(0, 5)).toEqual([]);
+});
+test('3.3.2 el comienzo no reserva hueco: la primera nevada de durante la etapa puede caer a menos de 15 min del comienzo', () => {
+  let cerca = 0, conIni = 0;
+  for (const s of seeds.slice(0, 6000)) { const r = M.etapa(s, 1, 90, [4, 4], 120 * MIN); if (!r.inicio) continue; const at = enCursoMs(r, 120 * MIN); if (!at.length) continue; conIni++; if (at[0] < 15 * MIN) cerca++; }
+  expect(conIni).toBeGreaterThan(1000); expect(cerca / conIni).toBeGreaterThan(0.1);
+});
+test('3.3.2 sin duración se asume 2 h (por defecto)', () => {
+  expect(M.etapa(22, 2, 70)).toEqual(M.etapa(22, 2, 70, undefined, 120 * MIN));
 });

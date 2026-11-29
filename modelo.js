@@ -1,11 +1,13 @@
-/* Eventos 3.3.1 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
+/* Eventos 3.3.2 · modelo de nieve (determinista: mismo rally + misma etapa = mismo resultado).
  * Parte: % de nieve por etapa (múltiplos de 10, de 10 a 90; 0 % = no nieva nunca).
  * Cuatro sorteos independientes por etapa (semilla del rally + nº de etapa):
  *   1) ¿nieva justo al empezar? probabilidad = % del parte × START_SNOW_FACTOR (0.5), así 20 % → 10 %, 50 % → 25 %, 90 % → 45 %; 0 % → nunca;
  *   2) si nieva al empezar, intensidad baja/media/alta, cada una 1/3;
  *   3) ¿hay nevadas durante la etapa? con probabilidad = % del parte; si las hay, el nº sigue la banda
  *      (baja <40 ≈1, media 40–59 ≈2, alta ≥60 ≈3). Uniformes en (0, duración], nunca exactamente en t=0
- *      (el comienzo es el sorteo 1). Separación mínima MIN_SEP entre ellas (≈ 3 min en 2 h); no se apartan de la nevada del comienzo;
+ *      (el comienzo es el sorteo 1). 3.3.2: separación mínima MIN_SEP = 15 min entre nevadas de durante la etapa (no se aplica respecto a la nieve del comienzo, que no reserva hueco).
+ *      Si las sorteadas no caben en la duración con 15 min entre ellas, se colocan solo las que caben (las primeras del sorteo: n = min(sorteadas, ⌈duración/15⌉)),
+ *      de forma determinista y sin romper nunca los 15 min (etapa de menos de 15 min: como mucho 1; de 15 a 30 min: 2…). Las posiciones son uniformes entre las válidas;
  *   4) 3.3: tramos afectados. Solo nieva en los tramos A, B y C de la sección que se está corriendo (las secciones van una tras otra: la
  *      1.ª mitad de la duración es la 1.ª sección, la 2.ª mitad la 2.ª; la nieve del comienzo cae en la 1.ª). Cada nevada afecta a 1, 2 o 3 tramos
  *      (1/3 cada nº; el subconjunto, uniforme; con menos de 3 tramos en la sección, solo los que haya) y cada tramo afectado saca su propia
@@ -22,7 +24,8 @@ var EventosModelo = (function () {
     return (h ^ h >>> 16) >>> 0;
   }
   var NIVELES = ['baja', 'media', 'alta'], INTENSIDAD = [1 / 3, 1 / 3, 1 / 3], START_SNOW_FACTOR = 0.5;
-  var MIN_SEP = 3 / 120; // ≈ 3 min en una etapa de 2 h; solo entre nevadas de durante la etapa, no respecto al comienzo
+  var MIN_SEP = 15 * 60000; // 3.3.2: 15 min (en ms) entre nevadas de durante la etapa; no se aplica respecto a la nieve del comienzo
+  var DUR_DEF = 2 * 3600000; // duración por defecto si no se indica (2 h)
   var BANDAS = { baja: [[1, 0.8], [2, 0.2]], media: [[1, 0.2], [2, 0.6], [3, 0.2]], alta: [[2, 0.25], [3, 0.5], [4, 0.25]] };
   var LETRAS = ['A', 'B', 'C'];
   var banda = function (p) { return p < 40 ? 'baja' : p < 60 ? 'media' : 'alta'; };
@@ -58,8 +61,9 @@ var EventosModelo = (function () {
   function copos(nivel) { return new Array(Math.max(0, rango(nivel)) + 2).join('\u2744'); }
   function compacto(tr) { return tr.map(function (t) { return t.t + ' ' + copos(t.nivel); }).join(' \u00b7 '); }
   // Resultado de la etapa n (1, 2…) con probabilidad p (%). Fracciones de la duración (0 = justo al empezar).
+  // dur = duración de la etapa en ms (3.3.2: limita cuántas nevadas caben con 15 min de separación; por defecto 2 h).
   // secs = nº de tramos de cada sección de la etapa, en orden (opcional; por defecto dos secciones de 3 tramos).
-  function etapa(seed, n, p, secs) {
+  function etapa(seed, n, p, secs, dur) {
     secs = Array.isArray(secs) && secs.length ? secs : [3, 3];
     var base = n * 16;
     var rNieve = rng(mix(seed, base + 1)), rN = rng(mix(seed, base + 2)), rIni = rng(mix(seed, base + 3)),
@@ -68,15 +72,15 @@ var EventosModelo = (function () {
     var hay = p > 0 && rNieve() < p / 100;             // 3: ¿nieve durante la etapa? = % del parte
     var n0 = elige(rN, BANDAS[banda(p)]);
     if (!ini && !hay) return { nieve: false, inicio: null, nevadas: [] };
-    var fr = [], resto = hay ? n0 : 0, ok = false;
-    for (var t = 0; t < 500 && !ok && resto > 0; t++) {
-      var c = [];
-      for (var i = 0; i < resto; i++) { var f = rPos(); c.push(f === 0 ? Number.EPSILON : f); } // (0, 1]: en cualquier momento, también los primeros minutos
-      var all = c.slice().sort(function (a, b) { return a - b; });
-      ok = all[0] > 0 && all.every(function (x, i) { return i === 0 || x - all[i - 1] >= MIN_SEP; });
-      if (ok) fr = all;
+    // 3.3.2: nº que cabe con MIN_SEP entre ellas en (0, dur]: k nevadas ocupan (k−1)·MIN_SEP y la primera cae como pronto al segundo 1 (nunca a t = 0) → k ≤ ⌈(dur−1 s)/15 min⌉
+    var D = dur > 0 ? dur : DUR_DEF, cabe = Math.max(1, Math.ceil((D - 1000) / (MIN_SEP + 1)));
+    var k = hay ? Math.min(n0, cabe) : 0, fr = [];
+    if (k > 0) {
+      var s = (MIN_SEP + 1) / D, g = 1000 / D, libre = 1 - (k - 1) * s - g, u = [];  // libre = fracción de la etapa que sobra tras reservar los (k−1) huecos
+      for (var i = 0; i < k; i++) { var q = rPos(); u.push(q === 0 ? Number.EPSILON : q); }
+      u.sort(function (a, b) { return a - b; });             // uniformes en (0, libre]; al sumar i·s queda la separación exacta y todas ≤ 1
+      for (var j = 0; j < k; j++) fr.push(Math.min(1, g + u[j] * libre + j * s));
     }
-    if (!ok && resto > 0) { for (var j = 0; j < resto; j++) fr.push((j + 0.5) / resto); }
     var nevadas = [], fs = (ini ? [0] : []).concat(fr);
     fs.forEach(function (f, idx) {
       var sec = f === 0 ? 0 : Math.min(Math.floor(f * secs.length), secs.length - 1), tr = tramos(seed, n, idx, secs[sec]);

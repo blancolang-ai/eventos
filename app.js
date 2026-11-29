@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.3.1: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.3.2: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
@@ -69,7 +69,7 @@ function publish() {
 }
 // Plan de la etapa n: determinista (semilla del rally + nº de etapa). La duración solo escala los momentos.
 function stagePlan(n, durationMs) {
-  const e = etapaOf(n), res = M.etapa(R.seed, n, R.parte[n - 1], e.secciones.map(s => s.tramos.length)); // 3.3: las nevadas caen en tramos A/B/C de la sección en curso
+  const e = etapaOf(n), res = M.etapa(R.seed, n, R.parte[n - 1], e.secciones.map(s => s.tramos.length), durationMs); // 3.3: las nevadas caen en tramos A/B/C de la sección en curso
   const plan = res.nevadas.map((x, i) => ({ id: `s${n}e${i + 1}`, at: Math.round(x.f * durationMs), level: x.nivel, label: x.compacto, icon: 'snow', kind: 'clima', etapa: n,
     tramos: x.tramos, text: `Etapa ${n} (${e.corto}): ${x.compacto}` + (x.f === 0 ? ' al comienzo' : '') }));
   return { plan, inicio: res.inicio };

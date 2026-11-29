@@ -2,7 +2,7 @@
 PWA (HTML/CSS/JS sin frameworks) que lee el Excel del rally (el mismo de WRS-Live), saca un **parte meteorológico** por etapa y, al pulsar «Comienzo etapa X», anuncia las **nevadas** (harina) de esa etapa, en qué **tramos** (A, B y/o C) y con qué intensidad por tramo: **baja, media o alta**.
 En vivo: https://blancolang-ai.github.io/eventos/ · Versión anterior (2.0.0, congelada): https://blancolang-ai.github.io/eventos/v2/
 
-Versión: 3.3.1 (versionado semántico; hasta la v13 se usaba un número entero).
+Versión: 3.3.2 (versionado semántico; hasta la v13 se usaba un número entero).
 
 ## Cómo funciona
 - **Cargar Excel** (.xlsx). Se lee en el navegador, sin librerías: un lector zip propio (`xlsx.js`) con `DecompressionStream('deflate-raw')` y, si no existe, un inflate propio. Se usa la pestaña anterior a «Plantilla», igual que WRS-Live. Se muestra «Pestaña: X · Rally: Y» y se puede elegir otra. **Solo se guardan el nombre del rally, las etapas, las secciones y los tramos.** Nunca se leen ni guardan los pilotos, los dorsales ni los tiempos. La estructura queda fija al cargar.
@@ -18,7 +18,7 @@ Versión: 3.3.1 (versionado semántico; hasta la v13 se usaba un número entero)
     | media | 40–59 | 1 / 2 / 3 (20 / 60 / 20 %) |
     | alta | ≥ 60 | 2 / 3 / 4 (25 / 50 / 25 %) |
 
-    Se reparten de forma uniforme a lo largo de toda la etapa, también en los primeros minutos y al final (solo se evita exactamente t=0, que es el sorteo del comienzo). Entre dos nevadas de durante la etapa hay una separación mínima `MIN_SEP` (≈ 3 min en una etapa de 2 h); no se apartan de la nevada del comienzo, así que quien abre los tramos no está a salvo aunque ya nieve al empezar.
+    Se reparten de forma uniforme a lo largo de toda la etapa, también en los primeros minutos y al final (solo se evita exactamente t=0, que es el sorteo del comienzo). **3.3.2**: entre dos nevadas de durante la etapa hay siempre **al menos 15 min** (`MIN_SEP`, en ms; el primer aviso cae como pronto al segundo 1). Si las nevadas sorteadas no caben en la duración con 15 min entre ellas, se colocan solo las que caben, de forma determinista (menos de 15 min: 1; de 16 a 30: 2; de 31 a 45: 3; de 46 min o más: hasta 4), sin romper nunca los 15 min; el comienzo no cuenta ni reserva hueco, y las nevadas no se apartan de él, así que quien abre los tramos no está a salvo aunque ya nieve al empezar.
   - **Tramos afectados (3.3).** No cambia *si* ni *cuándo* nieva (modelo anterior por %), solo *dónde*. Las secciones de una etapa se corren una tras otra, así que la nevada cae en la sección que se está corriendo: la primera mitad de la duración es la primera sección, la segunda mitad la segunda (con N secciones, N tramos iguales de la duración); la nieve del comienzo cae en la primera. Solo nieva en los tramos **A, B y C** (posiciones, no nombres del Excel); si la sección tiene menos de 3 tramos, solo los que haya. Cada nevada afecta a **1, 2 o 3 tramos** (1/3 cada nº; con menos tramos disponibles, uniforme entre los posibles), el subconjunto concreto es uniforme (sin tramo central ni preferido) y **cada tramo afectado saca su propia intensidad** baja/media/alta (1/3, independiente). Todo es determinista con semilla + etapa + nº de nevada (flujo propio `mix(mix(semilla, 16·etapa+7), nº)`), igual en todos los dispositivos. La intensidad de la nevada para el color de la tarjeta y el sonido es la máxima de sus tramos.
   - **Aviso (3.3.1)**: a la izquierda, la parte azul (icono y hora) como siempre; a la derecha, **una línea por tramo afectado** con su letra y copos según la intensidad: baja ❄, media ❄❄, alta ❄❄❄ (p. ej. «A ❄❄» y debajo «C ❄»). Sin texto «Nieve tramos… Media» (los lectores de pantalla siguen oyendo «intensidad media»). En la tarjeta grande, la lista de últimas nevadas y el historial se ve igual. En la notificación/push (texto plano) va compacto, en orden A, B, C: «A ❄❄ · C ❄», tras el prefijo de siempre; en el comienzo, «❄ Comienzo etapa X · A ❄❄ · C ❄». Los avisos de versiones anteriores se siguen leyendo.
 - **Comienzo etapa X**: el botón es manual. Pide la duración (2 h por defecto, editable). Si nieva al comienzo, se muestra en grande el aviso de nieve (p. ej. una línea «A ❄❄») y el crono se queda en 0:00 hasta pulsar «Nieve completada · Arrancar etapa»; las nevadas de durante la etapa se cuentan desde ese momento (también en los demás móviles y en los avisos). Si no nieva al comienzo, el crono arranca solo. El reloj va por marcas de tiempo: la pausa lo congela, y al volver a la app se ponen al día los avisos pendientes. Al comenzar la etapa suena un timbre corto de dos notas (tanto si nieva como si no); la alarma fuerte queda solo para las nevadas de durante la etapa. Solo se anuncia cuando empieza a nevar. Al terminar una etapa se pasa a la siguiente.
@@ -51,7 +51,7 @@ Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignor
 ## Copia de la 2.0.0 en `v2/`
 `v2/` es una copia estática del tag `v2.0.0`.
 - Tiene su propio service worker (ámbito `/eventos/v2/`, caché `eventos2-v2.0.0`) y su propio nombre de app («Eventos 2»).
-- El service worker de la raíz (`eventos-v3.3.1`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
+- El service worker de la raíz (`eventos-v3.3.2`) no intercepta nada bajo `v2/` y solo borra cachés `eventos-*`.
 
 ## Desarrollo
 - Pruebas: `npm i && npx playwright install chromium webkit && npx playwright test`.
@@ -65,3 +65,4 @@ Claves VAPID: `node server/gen-vapid.mjs` crea `server/.dev.vars`, que git ignor
 - Desplegar: `./deploy.sh [patch|minor|major]`.
 
 - **3.3.1, historial**: al finalizar la etapa solo entran en el historial las nevadas que ya habían caído según el crono (antes se colaban las del plan que aún no habían ocurrido). El Worker filtra y conserva los tramos de cada nevada (compatible con clientes 3.x anteriores).
+- **3.3.2, separación de 15 min**: la separación mínima entre nevadas de durante la etapa sube de ≈ 3 min (2,5 % de la duración) a 15 min fijos. El motor recibe la duración (`M.etapa(semilla, n, %, secciones, durMs)`; por defecto 2 h). Solo cambia el cliente: el Worker no se toca.
