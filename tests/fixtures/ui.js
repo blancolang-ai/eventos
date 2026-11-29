@@ -47,6 +47,7 @@ function findSeed(pred, from = 1) { for (let s = from; s < 500000; s++) { const 
 const SEEDS = {
   seco: findSeed(e => !e.nieve),
   inicio2: findSeed(e => e.inicio && e.nevadas.length >= 2 && e.nevadas[1].f >= 0.04 && e.nevadas[1].f < 0.17 && (!e.nevadas[2] || e.nevadas[2].f >= 0.3)),
+  segunda: findSeed(e => e.nevadas.some(x => x.f > 0.6) && e.nevadas.some(x => x.f > 0 && x.f < 0.45)),
   secoLuego: findSeed(e => e.nieve && !e.inicio && e.nevadas[0].f >= 0.04 && e.nevadas[0].f < 0.17)
 };
 module.exports = { prep, loadExcel, loadRally, startStage, publishParte, openMore, SEEDS, M, makeXlsx };

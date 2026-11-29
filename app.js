@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.2: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.3: rally del Excel, parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
@@ -7,7 +7,6 @@ const DEF_MS = 2 * 60 * MIN;    // duración por defecto de una etapa: 2 h
 const STORE = 'eventos.rally.v3'; // (la versión 2.0 en /v2/ usa eventos.race.v1: no se toca)
 const M = window.EventosModelo, X = window.EventosXlsx;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const NIVEL = { baja: 'baja', media: 'media', alta: 'alta' };
 
 // ===== Iconos SVG =====
 const SVG = p => `<svg viewBox="0 0 48 48" class="ico" aria-hidden="true">${p}</svg>`;
@@ -70,9 +69,9 @@ function publish() {
 }
 // Plan de la etapa n: determinista (semilla del rally + nº de etapa). La duración solo escala los momentos.
 function stagePlan(n, durationMs) {
-  const res = M.etapa(R.seed, n, R.parte[n - 1]), e = etapaOf(n);
-  const plan = res.nevadas.map((x, i) => ({ id: `s${n}e${i + 1}`, at: Math.round(x.f * durationMs), level: x.nivel, label: 'Nevada ' + NIVEL[x.nivel], icon: 'snow', kind: 'clima', etapa: n,
-    text: `Etapa ${n} (${e.corto}): Nevada ${NIVEL[x.nivel]}` + (x.f === 0 ? ' al comienzo' : '') }));
+  const e = etapaOf(n), res = M.etapa(R.seed, n, R.parte[n - 1], e.secciones.map(s => s.tramos.length)); // 3.3: las nevadas caen en tramos A/B/C de la sección en curso
+  const plan = res.nevadas.map((x, i) => ({ id: `s${n}e${i + 1}`, at: Math.round(x.f * durationMs), level: x.nivel, label: x.texto, icon: 'snow', kind: 'clima', etapa: n,
+    tramos: x.tramos, text: `Etapa ${n} (${e.corto}): ${x.texto}` + (x.f === 0 ? ' al comienzo' : '') }));
   return { plan, inicio: res.inicio };
 }
 function archiveRun() { if (R && R.run) { const r = R.run; R.done.push({ n: r.n, durationMs: r.durationMs, events: r.events, inicio: r.inicio }); R.run = null; } }
@@ -173,7 +172,7 @@ async function notify(ev) {
   try {
     const reg = await navigator.serviceWorker.ready, tag = evTag(ev), inicio = ev.at === 0;
     if (reg.getNotifications && (await reg.getNotifications({ tag })).length) return; // ya avisado por push
-    const title = inicio ? '❄ Comienzo · ' + ev.label : '❄ ' + ev.text;
+    const title = inicio ? `❄ Comienzo etapa ${ev.etapa} · ${ev.label}` : '❄ ' + ev.text;
     const body = inicio ? `Etapa ${ev.etapa} · al comienzo` : `Etapa ${ev.etapa} · ${fmt(ev.at)}`;
     await reg.showNotification(title, { body, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', tag, renotify: true, requireInteraction: true,
       vibrate: inicio ? VIB_START : VIB_SNOW });
@@ -450,8 +449,8 @@ function render() {
     $('#elapsed').textContent = fmt(el);
     $('#pausedTag').classList.toggle('hidden', !run.pausedAt || run.waiting || run.finished);
     $('#waitTag').classList.toggle('hidden', !run.waiting);
-    const cardTxt = run.finished ? 'Etapa terminada' : run.waiting && run.inicio ? `NIEVA · intensidad ${NIVEL[run.inicio]}` : last ? `${last.label} · ${ago(now - eventAt(run, last))}` : 'No nieva al comienzo';
-    setText($('#startRes'), run.inicio ? `Comienzo de etapa: NIEVA · intensidad ${NIVEL[run.inicio]}` : 'Comienzo de etapa: NO NIEVA');
+    const cardTxt = run.finished ? 'Etapa terminada' : run.waiting && run.inicio ? ((run.plan[0] || {}).label || 'Nieve') : last ? `${last.label} · ${ago(now - eventAt(run, last))}` : 'No nieva al comienzo';
+    setText($('#startRes'), run.inicio ? `Comienzo de etapa: ${(run.plan[0] || {}).label || 'Nieve'}` : 'Comienzo de etapa: NO NIEVA');
     $('#startRes').dataset.nieve = run.inicio ? '1' : '0';
     const nivel = run.finished ? '' : (last && last.level) || (run.waiting && run.inicio) || '';
     $('#current').dataset.nivel = nivel;
@@ -480,7 +479,6 @@ function render() {
   setText($('#parteHint'), R.publicado ? 'Parte publicado: ya no se puede cambiar (para otro, «Nuevo rally»).' : 'Puedes pedir «Otro parte» hasta marcarlo como publicado (en cualquier dispositivo del rally).');
   $('#rerollBtn').classList.toggle('hidden', R.publicado);
   $('#publishBtn').classList.toggle('hidden', R.publicado);
-  $('#shareParteBtn').classList.toggle('hidden', !navigator.share);
   setHTML($('#etapas'), etapasHTML(R.rally.etapas, null, true));
   // historial de todas las etapas (lo más reciente arriba)
   const all = R.done.flatMap(d => d.events).concat(run ? run.events : []);
@@ -576,8 +574,12 @@ function init() {
   $('#rerollBtn').onclick = () => { reroll(); render(); };
   $('#publishBtn').onclick = () => { if (confirm('¿Marcar el parte como publicado? Ya no se podrá cambiar (para otro parte habrá que empezar un rally nuevo).')) { publish(); render(); } };
   const copy = async t => { try { await navigator.clipboard.writeText(t); return true; } catch { const ta = document.createElement('textarea'); ta.value = t; document.body.append(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch {} ta.remove(); return ok; } };
-  $('#copyBtn').onclick = async () => { const ok = await copy(parteText()); $('#copyBtn').textContent = ok ? 'Copiado' : 'No se pudo copiar'; setTimeout(() => $('#copyBtn').textContent = 'Copiar parte', 2000); };
-  $('#shareParteBtn').onclick = async () => { try { await navigator.share({ text: parteText() }); } catch {} };
+  // Un solo botón: el menú de compartir del móvil o, si no existe, copia el parte al portapapeles y avisa.
+  $('#shareParteBtn').onclick = async () => {
+    const t = parteText(), btn = $('#shareParteBtn');
+    if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    const ok = await copy(t); btn.textContent = ok ? 'Parte copiado' : 'No se pudo copiar'; setTimeout(() => btn.textContent = 'Compartir parte', 2000);
+  };
   // ---- etapas ----
   $('#nextBtn').onclick = openStart;
   $('#startClose').onclick = $('#startCancel').onclick = () => closeDlg('#startDlg');

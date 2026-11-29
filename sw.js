@@ -1,4 +1,4 @@
-const CACHE = 'eventos-v3.2.0';
+const CACHE = 'eventos-v3.3.0';
 const ASSETS = ['./','index.html','style.css','app.js','xlsx.js','modelo.js','manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','assets/logo-cobreces.webp','assets/logo-wrslot.webp'];
 // Instala saltando la caché HTTP para no guardar archivos antiguos.
 self.addEventListener('install', e => {
@@ -32,8 +32,8 @@ self.addEventListener('push', e => {
   const icon = d.kind === 'clima' ? '❄ ' : '⚠ ';
   const pad = n => String(n).padStart(2, '0'), sec = Math.floor((d.at || 0) / 1000);
   const hms = pad(Math.floor(sec / 3600)) + ':' + pad(Math.floor(sec / 60) % 60) + ':' + pad(sec % 60);
-  const short = d.title ? String(d.title).replace(/^Etapa \d+ \([^)]+\):\s*/, '').replace(/ al comienzo$/, '') : 'Nevada';
-  const title = inicio ? '❄ Comienzo · ' + short : icon + (d.title || 'Nevada');
+  const short = d.title ? String(d.title).replace(/^Etapa \d+ \([^)]+\):\s*/, '').replace(/ al comienzo$/, '') : 'Nieve';
+  const title = inicio ? '❄ Comienzo' + (d.etapa ? ' etapa ' + d.etapa : '') + ' · ' + short : icon + (d.title || 'Nevada');
   const body = inicio && d.etapa ? 'Etapa ' + d.etapa + ' · al comienzo' : d.etapa ? 'Etapa ' + d.etapa + ' · ' + hms : 'Tiempo de rally ' + hms;
   const vib = inicio ? [200, 120, 200] : [400, 150, 400, 150, 800];
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async cs => {

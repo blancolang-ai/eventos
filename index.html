@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="app-version" content="3.2.0">
+<meta name="app-version" content="3.3.0">
 <!-- Dirección del servidor de avisos (Cloudflare Worker). Vacía = sin avisos push ni rallies compartidos (todo local). -->
 <meta name="push-api" content="https://eventos-push.blancolang.workers.dev">
 <meta name="theme-color" content="#0f2233">
@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Eventos">
-<link rel="stylesheet" href="style.css?v=3.2.0">
+<link rel="stylesheet" href="style.css?v=3.3.0">
 </head>
 <body>
 <header>
@@ -80,8 +80,7 @@
     <div class="grid2">
       <button id="rerollBtn" class="secondary">Otro parte</button>
       <button id="publishBtn" class="secondary">Marcar como publicado</button>
-      <button id="copyBtn" class="secondary">Copiar parte</button>
-      <button id="shareParteBtn" class="secondary hidden">Compartir parte</button>
+      <button id="shareParteBtn" class="secondary">Compartir parte</button>
     </div>
   </section>
 
@@ -108,12 +107,12 @@
 <dialog id="help" aria-labelledby="helpTitle">
   <div class="sethead"><span class="sp"></span><h2 id="helpTitle">Ayuda</h2><button id="helpClose" class="ghost" aria-label="Cerrar"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <p><b>1. Cargar el Excel.</b> Pulsa «Cargar Excel del rally» y elige el mismo Excel de WRS-Live. Se usa la pestaña anterior a «Plantilla» (puedes elegir otra). Eventos solo lee el nombre del rally, los días, las secciones y los tramos: los pilotos y los tiempos no se leen ni se guardan. Cada día del Excel es una <b>etapa</b>.</p>
-  <p><b>2. Parte meteorológico.</b> Al cargar el Excel se sortea la probabilidad de nieve de cada etapa (del 10 % al 90 %). Puedes pedir «Otro parte» hasta pulsar «Marcar como publicado»; desde entonces queda fijo y ya se puede pulsar «Comienzo etapa X». Sin publicar el parte no se puede empezar ninguna etapa. «Copiar parte» prepara el texto para redes y foros.</p>
-  <p><b>3. Comienzo de etapa.</b> Pulsa «Comienzo etapa X» e indica la duración (2 h por defecto). Si nieva al empezar, verás en grande «NIEVA · intensidad X» y el crono se queda en 0:00: echa la harina y, cuando termines, pulsa «Nieve completada · Arrancar etapa». El reloj y las nevadas de durante la etapa se cuentan desde ese momento (también en los demás móviles). Si no nieva al comienzo, el crono arranca solo. La probabilidad de nieve al comienzo es la mitad del % del parte (un 20 % en el parte son un 10 % al comienzo; un 50 %, un 25 %; un 90 %, un 45 %), independiente de las nevadas de durante la etapa (si el parte es 0 %, no nieva ni al comienzo ni durante la etapa). Durante la etapa pueden caer nevadas según el parte, en cualquier momento (también en los primeros minutos, aunque ya nieve al comienzo; solo se evita coincidir exactamente con el instante 0 y que dos nevadas de durante la etapa caigan a la vez): si el parte indica nieve, con probabilidad baja suele nevar 1 vez, con media unas 2 y con alta unas 3. Quien abre los tramos no está a salvo. Una etapa que empieza seca también puede tener una nevada fuerte más tarde. Solo se anuncia cuándo empieza cada nevada.</p>
-  <p><b>Intensidad</b> (baja, media o alta): indica cuánta harina se echa en pista. Tanto la del comienzo como cada una de durante la etapa se sortean por igual (1 de cada 3), con independencia del número de nevadas.</p>
+  <p><b>2. Parte meteorológico.</b> Al cargar el Excel se sortea la probabilidad de nieve de cada etapa (del 10 % al 90 %). Puedes pedir «Otro parte» hasta pulsar «Marcar como publicado»; desde entonces queda fijo y ya se puede pulsar «Comienzo etapa X». Sin publicar el parte no se puede empezar ninguna etapa. «Compartir parte» abre el menú de compartir del móvil (o, si no existe, copia el texto y avisa «Parte copiado») para redes y foros.</p>
+  <p><b>3. Comienzo de etapa.</b> Pulsa «Comienzo etapa X» e indica la duración (2 h por defecto). Si nieva al empezar, verás en grande dónde nieva, p. ej. «Nieve tramo A. Media», y el crono se queda en 0:00: echa la harina y, cuando termines, pulsa «Nieve completada · Arrancar etapa». El reloj y las nevadas de durante la etapa se cuentan desde ese momento (también en los demás móviles). Si no nieva al comienzo, el crono arranca solo. La probabilidad de nieve al comienzo es la mitad del % del parte (un 20 % en el parte son un 10 % al comienzo; un 50 %, un 25 %; un 90 %, un 45 %), independiente de las nevadas de durante la etapa (si el parte es 0 %, no nieva ni al comienzo ni durante la etapa). Durante la etapa pueden caer nevadas según el parte, en cualquier momento (también en los primeros minutos, aunque ya nieve al comienzo; solo se evita coincidir exactamente con el instante 0 y que dos nevadas de durante la etapa caigan a la vez): si el parte indica nieve, con probabilidad baja suele nevar 1 vez, con media unas 2 y con alta unas 3. Quien abre los tramos no está a salvo. Una etapa que empieza seca también puede tener una nevada fuerte más tarde. Solo se anuncia cuándo empieza cada nevada.</p>
+  <p><b>Tramos e intensidad</b>: cada etapa tiene secciones que se corren una tras otra. La nevada afecta a los tramos A, B y/o C de la sección que se esté corriendo (la primera mitad de la duración, la primera sección; la segunda mitad, la segunda; la nieve del comienzo, la primera). Cada nevada afecta a 1, 2 o 3 tramos (1 de cada 3) y cada tramo tiene su propia intensidad (baja, media o alta, 1 de cada 3): «Nieve tramo A. Media», «Nieve tramos A. Media + C. Baja», «Nieve tramos A, B y C. Alta». Si la sección tiene menos de 3 tramos, solo cuentan los que haya. La intensidad indica cuánta harina se echa en ese tramo.</p>
   <p>El resultado de cada etapa queda fijado por el rally: recargar la página o pulsar dos veces da siempre lo mismo.</p>
   <p><b>Pausa</b> congela el tiempo de la etapa y las nevadas (ideal para comer). <b>Finalizar etapa</b> la termina antes de tiempo. <b>Nuevo rally</b> quita este rally de este dispositivo para cargar otro Excel (en los demás dispositivos sigue con su código).</p>
-  <p>Al pulsar «Comienzo etapa X» suena un timbre corto de dos notas (nieve o no) y, si nieva al comenzar, la notificación se etiqueta como «Comienzo». Cada nevada de durante la etapa muestra una notificación, suena la alarma fuerte y el móvil vibra con un patrón más marcado (en Android; iPhone no permite vibrar desde la web). Activa «Mantener pantalla encendida» para que la pantalla no se apague.</p>
+  <p>Al pulsar «Comienzo etapa X» suena un timbre corto de dos notas (nieve o no) y, si nieva al comenzar, la notificación dice «Comienzo etapa X». Cada nevada de durante la etapa muestra una notificación, suena la alarma fuerte y el móvil vibra con un patrón más marcado (en Android; iPhone no permite vibrar desde la web). Activa «Mantener pantalla encendida» para que la pantalla no se apague.</p>
   <p class="note">⚠️ Con el móvil bloqueado durante mucho tiempo, el navegador puede suspender la app y las alertas pueden no llegar a tiempo. Se muestran al volver a abrir la app.</p>
   <p><b>Varios móviles</b>: al cargar el rally se muestra un código de 6 caracteres. En otros móviles u ordenadores pulsa «Unirse a un rally con código» para ver el mismo parte y las mismas nevadas, con avisos aunque el móvil esté bloqueado (en iPhone, con la app añadida a la pantalla de inicio). Todos los dispositivos con el código tienen el mismo control: «Comienzo etapa», «Arrancar», Pausa, Finalizar y, mientras no esté publicado, cambiar y publicar el parte (una vez publicado queda fijo para todos). Al unirte se descarga el rally completo y se guarda en tu dispositivo. Si dos pulsan a la vez, vale el primero. Al servidor solo van el nombre del rally, las etapas, secciones y tramos, el parte y las nevadas; nunca pilotos ni tiempos. Se borra del servidor 7 días después de la última actividad.</p>
   <p class="hint">¿Un rally empezado con la versión anterior? Sigue disponible en <a href="v2/">la versión 2.0</a>.</p>
@@ -151,8 +150,8 @@
   <p id="startErr" class="err" role="alert"></p>
   <div class="setactions"><button type="button" id="startCancel">Cancelar</button><button id="startGo" class="primary">Comenzar</button></div>
 </dialog>
-<script src="xlsx.js?v=3.2.0"></script>
-<script src="modelo.js?v=3.2.0"></script>
-<script src="app.js?v=3.2.0"></script>
+<script src="xlsx.js?v=3.3.0"></script>
+<script src="modelo.js?v=3.3.0"></script>
+<script src="app.js?v=3.3.0"></script>
 </body>
 </html>

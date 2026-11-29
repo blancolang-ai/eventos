@@ -179,3 +179,5 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 
 #nextBtn:disabled{opacity:.55;cursor:not-allowed}
 #startNeedPub{text-align:center;margin:8px 0 0;color:var(--warn);font-weight:700}
+
+#shareParteBtn{grid-column:1/-1}
