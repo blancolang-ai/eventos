@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="app-version" content="3.4.1">
+<meta name="app-version" content="3.4.2">
 <!-- Dirección del servidor de avisos (Cloudflare Worker). Vacía = sin avisos push ni rallies compartidos (todo local). -->
 <meta name="push-api" content="https://eventos-push.blancolang.workers.dev">
 <meta name="theme-color" content="#0f2233">
@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Eventos">
-<link rel="stylesheet" href="style.css?v=3.4.1">
+<link rel="stylesheet" href="style.css?v=3.4.2">
 </head>
 <body>
 <header>
@@ -72,10 +72,7 @@
   <p id="startNeedPub" class="hint hidden">Publica el parte para poder empezar</p>
   <p id="allDone" class="okbox hidden">Todas las etapas terminadas. Pulsa «Nuevo rally» para crear otro.</p>
 
-  <details id="moreBox" class="morebox bare" open>
-  <summary id="moreSum">Parte y tramos</summary>
-  <div id="moreInner">
-  <section class="card" aria-labelledby="lbl-parte">
+  <section id="parteBox" class="card parte-card" aria-labelledby="lbl-parte">
     <div class="cardhead"><h3 id="lbl-parte">Parte meteorológico</h3><span id="parteTag" class="tag"></span></div>
     <ol id="parte" class="parte"></ol>
     <p id="parteHint" class="hint"></p>
@@ -85,13 +82,6 @@
       <button id="shareParteBtn" class="secondary">Compartir parte</button>
     </div>
   </section>
-
-  <section class="card" aria-labelledby="lbl-etapas">
-    <h3 id="lbl-etapas">Etapas</h3>
-    <ol id="etapas" class="etapas"></ol>
-  </section>
-  </div>
-  </details>
 
   <h3 id="lbl-hist">Historial</h3>
   <ol id="history" class="history" aria-labelledby="lbl-hist"></ol>
@@ -142,7 +132,7 @@
   <p id="startErr" class="err" role="alert"></p>
   <div class="setactions"><button type="button" id="startCancel">Cancelar</button><button id="startGo" class="primary">Comenzar</button></div>
 </dialog>
-<script src="modelo.js?v=3.4.1"></script>
-<script src="app.js?v=3.4.1"></script>
+<script src="modelo.js?v=3.4.2"></script>
+<script src="app.js?v=3.4.2"></script>
 </body>
 </html>

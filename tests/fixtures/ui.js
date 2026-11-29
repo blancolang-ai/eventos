@@ -33,11 +33,6 @@ async function startStage(page, { h = 0, m = 1, go = true } = {}) {
   await expect(page.locator('#stage')).toBeVisible();
   if (go && await page.locator('#goBtn').isVisible()) await page.click('#goBtn');
 }
-async function openMore(page) {
-  const box = page.locator('#moreBox');
-  if (!await box.evaluate(el => el.open)) await page.locator('#moreSum').click();
-  await expect(box).toHaveJSProperty('open', true);
-}
 // Semillas con resultados conocidos para la etapa 1 de un rally de 3 etapas.
 function findSeed(pred, from = 1) { for (let s = from; s < 500000; s++) { const p = M.parte(s, 3), e = M.etapa(s, 1, p[0]); if (pred(e, p, s)) return s; } throw new Error('sin semilla'); }
 const SEEDS = {
@@ -49,4 +44,4 @@ const SEEDS = {
 // Líneas «A ❄❄» (letra + copos) de un aviso: una por tramo, de la tarjeta, la lista o el historial.
 const lines = async loc => loc.locator('.tl').evaluateAll(els => els.map(e => e.querySelector('.tlt').textContent + ' ' + e.querySelector('.tlf').textContent));
 const expLines = x => x.tramos.map(t => t.t + ' ' + M.copos(t.nivel));
-module.exports = { lines, expLines, prep, loadRally, startStage, publishParte, openMore, SEEDS, M };
+module.exports = { lines, expLines, prep, loadRally, startStage, publishParte, SEEDS, M };

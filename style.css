@@ -126,20 +126,9 @@ header{padding-top:max(16px,env(safe-area-inset-top))}
 .tag{font-size:.8rem;font-weight:800;text-transform:uppercase;letter-spacing:.06em;padding:4px 8px;border-radius:999px;background:#3a2e08;color:var(--warn)}
 .tag[data-pub="1"]{background:#123a26;color:#7fe0ad}
 .parte{list-style:none;margin:0;padding:0}
-.parte li{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
-.parte li:last-child{border-bottom:0}
 .parte b{font-size:1.6rem;color:var(--snow);font-variant-numeric:tabular-nums;white-space:nowrap}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .grid2 button{width:100%;padding:10px 6px}
-.etapas{list-style:none;margin:0;padding:0}
-.etapas .et{border-bottom:1px solid var(--line)}.etapas .et:last-child{border-bottom:0}
-.etapas summary{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;padding:10px 0;cursor:pointer;list-style:none}
-.etapas summary::-webkit-details-marker{display:none}
-.etapas summary::before{content:"▸";color:var(--ice);margin-right:6px}
-.etapas details[open] summary::before{content:"▾"}
-.etapas .en{flex:1;font-weight:700;color:var(--snow)}.etapas .es{color:var(--mut);font-size:.85rem}
-.etapas .st-en-curso .es{color:var(--warn);font-weight:700}.etapas .st-terminada .en{color:var(--mut)}
-.secs{margin:0 0 10px;padding-left:18px;font-size:.9rem;color:var(--txt)}.secs li{margin:4px 0}
 .startres{margin:12px 0 0;padding:10px 12px;border-radius:10px;text-align:center;font-weight:800;background:#14324a;color:var(--snow)}
 .startres[data-nieve="1"]{background:#21486a;color:#fff;border:2px solid var(--ice)}
 #stageTitle{text-align:center;color:var(--snow);font-size:1.05rem}
@@ -165,13 +154,6 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .stagelog time{font-variant-numeric:tabular-nums;color:var(--mut);white-space:nowrap}
 .stagelog .lv{font-weight:700}
 .stagelog .lv-baja{color:var(--ice)}.stagelog .lv-media{color:var(--warn)}.stagelog .lv-alta{color:var(--alert)}
-.morebox{margin:12px 0 0;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 12px 8px}
-.morebox > summary{cursor:pointer;font-weight:700;color:var(--snow);padding:14px 0;list-style:none}
-.morebox > summary::-webkit-details-marker{display:none}
-.morebox > summary::before{content:"▸ ";color:var(--ice)}
-.morebox[open] > summary::before{content:"▾ "}
-.morebox.bare{border:none;background:transparent;padding:0;margin:0}
-.morebox.bare > summary{display:none}
 #stageCtrls{margin:10px 0 0}#stageCtrls button{flex:1;padding:14px 8px;font-size:1.05rem}
 @media (min-width:800px){.stage-sticky{margin:0;padding:8px 0 10px;border-radius:0 0 12px 12px}}
 
@@ -204,3 +186,19 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .codebox .codeline span{color:var(--mut);font-size:.8rem;text-transform:uppercase;letter-spacing:.06em}
 .codebox b{font-size:1.35rem}
 .codebox #shareBtn{flex:none;white-space:nowrap}
+/* 3.4.2: parte siempre visible y compacto (sin desplegable de etapas/tramos): un recuadro por etapa */
+.parte-card{padding:10px 12px;margin:14px 0}
+.parte{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}
+.parte li{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;padding:8px 4px;border:1px solid var(--line);border-radius:10px;text-align:center;min-width:0}
+.parte li span{font-size:.8rem;color:var(--mut);text-transform:uppercase;letter-spacing:.05em;overflow-wrap:anywhere}
+.parte b{font-size:1.5rem;line-height:1.2}
+.parte li small{font-size:.7rem;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.parte .st-en-curso{border-color:var(--warn)}.parte .st-en-curso small{color:var(--warn);font-weight:700}
+.parte .st-terminada span,.parte .st-terminada b{opacity:.55}
+.parte-card .hint{margin:8px 0 0}
+/* 3.4.2: margen extra para que el código (letras anchas como W) nunca pise «Compartir rally» en 375 px */
+.codebox{gap:6px;padding:6px 8px}
+.codebox .codeline{gap:6px}
+.codebox .codeline span{font-size:.7rem;letter-spacing:.04em}
+.codebox b{font-size:1.2rem;letter-spacing:.06em}
+.codebox #shareBtn{padding:8px 10px;font-size:.95rem}

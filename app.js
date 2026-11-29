@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.4.1: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.4.2: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
@@ -88,7 +88,6 @@ function startStage(n, durationMs, now = Date.now()) {
   const { plan, inicio } = stagePlan(n, durationMs);
   R.run = { n, startTs: now, durationMs, pausedTotal: 0, pausedAt: null, plan, events: [], finished: false, inicio, waiting: !!inicio };
   save();
-  const more = document.getElementById('moreBox'); if (more) more.open = false;
   queue('etapa', { n, durationMs, events: plan, waiting: !!inicio, parte: R.parte, seed: R.seed });
   skipStartSound = true;
   signalStart(); // timbre de comienzo, nieve o no
@@ -330,7 +329,6 @@ function adoptState(j, first) {
   const plan = jr.events || [], sameRun = R.run && R.run.n === jr.n;
   if (sameRun && planKey(R.run.plan) === planKey(plan)) { Object.assign(R.run, clock, { durationMs: jr.durationMs }); return; }
   R.run = { n: jr.n, durationMs: jr.durationMs, ...clock, plan, events: [], finished: false, inicio: plan[0] && plan[0].at === 0 ? plan[0].level : null };
-  const more = document.getElementById('moreBox'); if (more && waiting) more.open = false;
   // lo que pasó antes (al unirse, o hace más de 1 min) va al historial sin alarma
   const el = elapsedOf(R.run), lim = first || sameRun ? el : el - MIN;
   const due = ev => R.run.waiting ? ev.at === 0 : ev.at <= lim;
@@ -447,13 +445,6 @@ function show(scr) { document.body.dataset.screen = scr; $('#setup').classList.t
 function setText(el, t) { if (el.textContent !== t) el.textContent = t; }
 function setHTML(el, h) { if (el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h; } }
 const statusOf = n => isDone(n) ? 'terminada' : R.run && R.run.n === n ? 'en curso' : 'pendiente';
-function etapasHTML(etapas, parte, withStatus) {
-  return etapas.map((e, i) => {
-    const n = i + 1, st = withStatus ? statusOf(n) : '', ntr = e.secciones.reduce((a, s) => a + s.tramos.length, 0);
-    const secs = e.secciones.map(s => `<li><b>${esc(s.nombre)}</b>: ${s.tramos.length ? s.tramos.map(t => esc(t.id) + (t.nombre ? ' ' + esc(t.nombre) : '') + (t.ps ? ' (Power Stage)' : '')).join(' · ') : 'sin tramos'}</li>`).join('');
-    return `<li class="et${st ? ' st-' + st.replace(' ', '-') : ''}" data-n="${n}"><details><summary><span class="en">Etapa ${n} · ${esc(e.largo)}</span><span class="es">${ntr} tramo${ntr === 1 ? '' : 's'}${st ? ' · ' + st : ''}${parte ? ' · ' + parte[i] + ' %' : ''}</span></summary><ul class="secs">${secs}</ul></details></li>`;
-  }).join('');
-}
 function render() {
   renderNotif();
   if (!R) return show('setup');
@@ -467,12 +458,6 @@ function render() {
   const pa = pushActive(); $('#bgWarn').classList.toggle('hidden', pa); $('#pushOk').classList.toggle('hidden', !pa);
   // etapa en curso (o la última)
   $('#stage').classList.toggle('hidden', !run);
-  const more = $('#moreBox');
-  if (more) {
-    more.classList.toggle('bare', !run);
-    if (!run) more.open = true;
-    $('#moreSum').textContent = run ? ('Etapa ' + run.n + ': parte y tramos') : 'Parte y tramos';
-  }
   $('#stageCtrls').classList.toggle('hidden', !run || run.finished);
   if (run) {
     const el = Math.min(elapsedOf(run), run.durationMs), last = run.events.at(-1), now = Date.now();
@@ -506,13 +491,12 @@ function render() {
   if (needPub) { setText(needPub, 'Publica el parte para poder empezar'); needPub.classList.toggle('hidden', !canNext || !!R.publicado); }
   $('#allDone').classList.toggle('hidden', !!nx || !(run && run.finished));
   // parte
-  setHTML($('#parte'), R.rally.etapas.map((e, i) => `<li><span>Etapa ${i + 1} · ${esc(e.largo)}</span><b>${R.parte[i]} %</b></li>`).join(''));
+  setHTML($('#parte'), R.rally.etapas.map((e, i) => { const st = statusOf(i + 1); return `<li class="st-${st.replace(' ', '-')}" title="Etapa ${i + 1}"><span>${esc(e.largo)}</span><b>${R.parte[i]} %</b>${st === 'pendiente' ? '' : `<small>${st}</small>`}</li>`; }).join(''));
   setText($('#parteTag'), R.publicado ? 'Publicado' : 'Borrador');
   $('#parteTag').dataset.pub = R.publicado ? '1' : '0';
   setText($('#parteHint'), R.publicado ? 'Parte publicado: ya no se puede cambiar (para otro, «Nuevo rally»).' : 'Puedes pedir «Otro parte» hasta marcarlo como publicado (en cualquier dispositivo del rally).');
   $('#rerollBtn').classList.toggle('hidden', R.publicado);
   $('#publishBtn').classList.toggle('hidden', R.publicado);
-  setHTML($('#etapas'), etapasHTML(R.rally.etapas, null, true));
   // historial de todas las etapas (lo más reciente arriba)
   const all = R.done.filter(d => !(run && run.n === d.n)).flatMap(d => d.events).concat(run ? run.events : []); // la etapa en pantalla no se cuenta dos veces
   const hh = all.slice().reverse().map(e => `<li><time>E${e.etapa} ${fmt(e.at)}</time><span class="hi">${ic('snow')}</span><span class="hl">${tramosHTML(e)}</span></li>`).join('');

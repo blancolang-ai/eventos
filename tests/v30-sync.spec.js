@@ -1,6 +1,6 @@
 // 3.0.0: varios móviles (código de rally) y avisos push contra el servidor local (wrangler dev). Datos sintéticos.
 const { test, expect } = require('@playwright/test');
-const { prep, loadRally, startStage, openMore, SEEDS, M } = require('./fixtures/ui.js');
+const { prep, loadRally, startStage, SEEDS, M } = require('./fixtures/ui.js');
 const API = `http://127.0.0.1:${+process.env.EVENTOS_API_PORT || 8795}`;
 test.skip(!!process.env.EVENTOS_URL, 'necesita el servidor local');
 const codeRe = /^[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}$/;
@@ -83,7 +83,7 @@ test('varios móviles: los dos tienen el control completo (parte, etapa, arranca
   await expect(g.locator('#pausedTag')).toBeHidden({ timeout: 5000 });
   // finalizar etapa desde el organizador → el invitado lo ve
   await page.click('#endStageBtn');
-  await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 5000 });
+  await expect(g.locator('#parte li').first()).toContainText('terminada', { timeout: 5000 });
   await expect(g.locator('#nextBtn')).toBeVisible();
   // «Nuevo rally» del invitado solo lo quita de ese dispositivo; el organizador sigue y el rally sigue en el servidor
   await g.click('#newBtn'); await expect(g.locator('#setup')).toBeVisible();
@@ -108,7 +108,7 @@ test('unirse trae el rally completo (estructura, parte, semilla, etapa en curso)
   expect(G.parte).toEqual(H.parte); expect(G.seed).toBe(H.seed); expect(G.publicado).toBe(true);
   expect(G.run.n).toBe(1); expect(G.run.plan.map(e => [e.id, e.at])).toEqual(H.run.plan.map(e => [e.id, e.at]));
   await expect(g.locator('#rallyName')).toHaveText('Rally');
-  await expect(g.locator('#etapas > li')).toHaveCount(3);
+  await expect(g.locator('#parte li')).toHaveCount(3);
   // persistido: al recargar sigue ahí con todo, sin volver a unirse
   const stored = await g.evaluate(() => JSON.parse(localStorage.getItem('eventos.rally.v3')));
   expect(stored.rally.etapas.length).toBe(3); expect(stored.sync.code).toBe(code); expect(stored.seed).toBe(H.seed);
@@ -193,8 +193,8 @@ test('REGRESIÓN 3.3.1: al finalizar la etapa el historial solo muestra las neva
   await expect.poll(() => g.evaluate(() => !!window.Eventos.state.run), { timeout: 8000 }).toBe(true);
   await expect(page.locator('#history li.empty')).toBeVisible();
   page.once('dialog', d => d.accept()); await page.click('#endStageBtn');   // finalizar antes de que caiga ninguna
-  await expect(page.locator('#etapas > li').first()).toContainText('terminada');
-  await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 8000 });
+  await expect(page.locator('#parte li').first()).toContainText('terminada');
+  await expect(g.locator('#parte li').first()).toContainText('terminada', { timeout: 8000 });
   for (const p of [page, g]) {
     await expect(p.locator('#history li.empty')).toBeVisible(); await expect(p.locator('#history li')).toHaveCount(1);
     expect(await p.evaluate(() => window.Eventos.state.done.flatMap(d => d.events).length + (window.Eventos.state.run ? window.Eventos.state.run.events.length : 0))).toBe(0);
@@ -213,7 +213,7 @@ test('REGRESIÓN 3.3.1: nieve al comienzo + finalizar enseguida: solo la del com
   await startStage(page, { h: 0, m: 30 });
   await expect(page.locator('#history li')).toHaveCount(1);
   page.once('dialog', d => d.accept()); await page.click('#endStageBtn');
-  await expect(g.locator('#etapas > li').first()).toContainText('terminada', { timeout: 8000 });
+  await expect(g.locator('#parte li').first()).toContainText('terminada', { timeout: 8000 });
   for (const p of [page, g]) { await expect(p.locator('#history li')).toHaveCount(1); await expect(p.locator('#history li').first()).toContainText('E1'); }
   expect((await (await request.get(`${API}/rally/${code}`)).json()).done[0].events.map(e => e.at)).toEqual([0]);
   await ctx.close();
@@ -229,7 +229,7 @@ test('3.4.0: un rally creado con Excel en el servidor (estructura antigua) se pu
   await prep(page, { api: API, poll: 1000 }); await page.goto('/'); await page.click('#joinBtn');
   await page.fill('#joinCode', c.code); await page.click('#joinGo');
   await expect(page.locator('#race')).toBeVisible();
-  await expect(page.locator('#rallyName')).toHaveText('Rally Antiguo'); await expect(page.locator('#etapas > li')).toHaveCount(2);
+  await expect(page.locator('#rallyName')).toHaveText('Rally Antiguo'); await expect(page.locator('#parte li')).toHaveCount(2);
   await expect(page.locator('#nextBtn')).toHaveText('Comienzo etapa 1 · Domingo');
   await startStage(page, { h: 1, m: 0, go: false });
   const plan = await page.evaluate(() => window.Eventos.state.run.plan), res = M.etapa(12345, 1, 40, [2, 1], 3600e3);
@@ -272,7 +272,7 @@ test('pausa sin conexión: se aplica ya y se envía al volver internet', async (
   await startStage(page, { h: 0, m: 30 });
   await expect.poll(async () => (await (await request.get(`${API}/rally/${code}`)).json()).run?.n, { timeout: 10000 }).toBe(1);
   await context.setOffline(true);
-  await openMore(page);
+ 
   await page.click('#pauseBtn'); await expect(page.locator('#pausedTag')).toBeVisible();
   await expect(page.locator('#syncNote')).toContainText('se enviarán al recuperar internet', { timeout: 15000 });
   expect((await (await request.get(`${API}/rally/${code}`)).json()).run.pausedAt).toBeNull();
@@ -342,7 +342,7 @@ test('pantalla del rally con código: sin desbordamiento horizontal y botones vi
   await host(page, SEEDS.seco); await startStage(page, { h: 0, m: 30 });
   const o = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(o).toBeLessThanOrEqual(0);
-  await openMore(page);
+ 
   for (const s of ['#codeBox', '#shareBtn', '#pauseBtn', '#endStageBtn', '#raceClose', '#newBtn']) await expect(page.locator(s)).toBeVisible();
   page.on('dialog', d => d.accept()); await page.click('#newBtn');
 });
@@ -350,7 +350,9 @@ test('pantalla del rally con código: sin desbordamiento horizontal y botones vi
 test('3.4.1: el código y «Compartir rally» van en una sola línea, compactos, en móvil (390 px) y en escritorio', async ({ page }) => {
   await host(page, SEEDS.seco);
   await expect(page.locator('#shareBtn')).toHaveText('Compartir rally');
-  for (const [w, h] of [[390, 844], [375, 667], [1280, 800]]) {
+  await expect(page.locator('#codeVal')).toHaveText(codeRe);
+  await page.evaluate(() => { document.querySelector('#codeVal').textContent = 'WMW-WMW'; });   // peor caso: letras más anchas
+  for (const [w, h] of [[390, 844], [375, 667], [360, 640], [1280, 800]]) {
     await page.setViewportSize({ width: w, height: h });
     const m = await page.evaluate(() => { const r = s => document.querySelector(s).getBoundingClientRect(), b = r('#codeBox'), c = r('#codeVal'), s = r('#shareBtn'), l = r('#codeBox .codeline');
       return { box: [b.left, b.right, b.top, b.bottom], code: [c.left, c.right, c.top, c.bottom], btn: [s.left, s.right, s.top, s.bottom], line: [l.left, l.right], over: document.documentElement.scrollWidth - document.documentElement.clientWidth, h: b.height }; });
@@ -364,7 +366,6 @@ test('3.4.1: el código y «Compartir rally» van en una sola línea, compactos,
     await expect(page.locator('#codeBox [role=group]')).toHaveAccessibleName('Código del rally');
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.locator('#codeVal')).toHaveText(codeRe);
   await page.evaluate(() => { Object.defineProperty(navigator, 'share', { value: undefined, configurable: true }); navigator.clipboard.writeText = () => Promise.resolve(); });
   await page.click('#shareBtn'); await expect(page.locator('#shareBtn')).toHaveText('Copiado'); await expect(page.locator('#shareBtn')).toHaveText('Compartir rally', { timeout: 4000 });
   page.on('dialog', d => d.accept()); await page.click('#newBtn');
