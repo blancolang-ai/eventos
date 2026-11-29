@@ -34,7 +34,6 @@ button{font:inherit;padding:12px 10px;border-radius:10px;border:1px solid var(--
 .current.alert{border-color:var(--warn);animation:flash 1s 4}
 @keyframes flash{50%{background:#8a1d10;border-color:var(--alert)}}
 .ico{width:1em;height:1em;vertical-align:middle}
-.cicon{font-size:4rem;line-height:1}
 .ctext{font-size:1.8rem;font-weight:800;text-transform:uppercase;color:var(--snow)}
 .ctime{color:var(--mut)}
 .btns button{flex:1;padding:16px;font-size:1.1rem}
@@ -45,7 +44,6 @@ button{font:inherit;padding:12px 10px;border-radius:10px;border:1px solid var(--
 .history li{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);background:var(--card)}
 .history li:first-child{border-radius:10px 10px 0 0}
 .history time{color:var(--ice);font-variant-numeric:tabular-nums;min-width:72px}
-.history .hi{color:var(--ice);font-size:1.3rem;display:flex}
 h3{margin:20px 0 8px;text-transform:uppercase;font-size:.95rem;color:var(--mut)}
 dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:16px;max-width:520px}
 dialog::backdrop{background:#000c}
@@ -174,7 +172,6 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .stagelog li{align-items:flex-start}
 .history .hl{display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:1px .45em;font-weight:600;min-width:0}
 .history li{align-items:flex-start}
-.history .hi{margin-top:2px}
 /* 3.4.0: crear rally = solo el nombre (sin Excel) */
 .createform{margin:0}
 #rallyNameIn{width:100%;box-sizing:border-box;padding:14px;font-size:1.2rem;background:var(--card);border:1px solid var(--line);color:var(--txt);border-radius:10px}
@@ -210,3 +207,12 @@ select{width:100%;padding:12px;background:var(--bg);color:var(--txt);border:1px 
 .history .tlt{min-width:0;text-align:left}
 .history .tl:not(:last-child)::after{content:"\00b7";margin-left:.15em;color:var(--mut);font-weight:400}
 .history .hl{overflow-wrap:anywhere}
+/* 3.4.4: sin símbolo grande de copo (tarjeta e historial); cada aviso del historial en una sola línea, compacto */
+.current{padding:16px 20px}
+.history li{align-items:baseline;gap:8px;padding:9px 10px}
+.history time{min-width:0;white-space:nowrap;font-size:.92rem;flex:none}
+.history .hl{display:block;flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.95rem}
+.history .tl{display:inline-flex;gap:.25em;vertical-align:baseline}
+.history .tlf{letter-spacing:.03em}
+.history .tl:not(:last-child)::after{margin:0 .35em 0 .2em}
+.history .empty{display:block;text-align:center}

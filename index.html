@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="app-version" content="3.4.3">
+<meta name="app-version" content="3.4.4">
 <!-- Dirección del servidor de avisos (Cloudflare Worker). Vacía = sin avisos push ni rallies compartidos (todo local). -->
 <meta name="push-api" content="https://eventos-push.blancolang.workers.dev">
 <meta name="theme-color" content="#0f2233">
@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Eventos">
-<link rel="stylesheet" href="style.css?v=3.4.3">
+<link rel="stylesheet" href="style.css?v=3.4.4">
 </head>
 <body>
 <header>
@@ -62,7 +62,7 @@
         <button type="button" id="pauseBtn" class="secondary">Pausa</button>
         <button type="button" id="endStageBtn" class="secondary">Finalizar etapa</button>
       </div>
-      <div id="current" class="current" role="status" aria-live="assertive" aria-atomic="true"><div class="cicon"></div><div class="ctext">No nieva al comienzo</div><div class="ctime"></div></div>
+      <div id="current" class="current" role="status" aria-live="assertive" aria-atomic="true"><div class="ctext">No nieva al comienzo</div><div class="ctime"></div></div>
       <p id="startRes" class="vh" role="status"></p>
       <button type="button" id="goBtn" class="primary big hidden">Nieve completada · Arrancar etapa</button>
       <ol id="stageLog" class="stagelog" aria-label="Nevadas de esta etapa"></ol>
@@ -132,7 +132,7 @@
   <p id="startErr" class="err" role="alert"></p>
   <div class="setactions"><button type="button" id="startCancel">Cancelar</button><button id="startGo" class="primary">Comenzar</button></div>
 </dialog>
-<script src="modelo.js?v=3.4.3"></script>
-<script src="app.js?v=3.4.3"></script>
+<script src="modelo.js?v=3.4.4"></script>
+<script src="app.js?v=3.4.4"></script>
 </body>
 </html>

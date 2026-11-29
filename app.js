@@ -1,5 +1,5 @@
 'use strict';
-// Eventos 3.4.3: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
+// Eventos 3.4.4: rally de 3 etapas (viernes, sábado y domingo; sin Excel), parte por etapa, nieve al comienzo (crono parado hasta «Arrancar etapa») y nevadas durante la etapa.
 // Con el código del rally, TODOS los dispositivos tienen el control completo y se sincronizan (consulta periódica + avisos push).
 const MIN = 60000;
 const MAX_MS = 48 * 60 * MIN;   // duración máxima de una etapa: 48:00
@@ -7,16 +7,6 @@ const DEF_MS = 2 * 60 * MIN;    // duración por defecto de una etapa: 2 h
 const STORE = 'eventos.rally.v3'; // (la versión 2.0 en /v2/ usa eventos.race.v1: no se toca)
 const M = window.EventosModelo;
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-
-// ===== Iconos SVG =====
-const SVG = p => `<svg viewBox="0 0 48 48" class="ico" aria-hidden="true">${p}</svg>`;
-const FLAKE = '<g stroke="currentColor" stroke-width="3" stroke-linecap="round" fill="none"><path d="M24 4v40M6.7 14l34.6 20M6.7 34l34.6-20"/><path d="M18 7l6 5 6-5M18 41l6-5 6 5M5 21l8 0-3-7M43 27l-8 0 3 7M5 27l8 0-3 7M43 21l-8 0 3-7"/></g>';
-const ICONS = {
-  snow: SVG(FLAKE),
-  road: SVG('<path d="M2 38l14-22 8 10 8-14 14 26z" fill="currentColor" opacity=".35"/><path d="M14 46c6-8 22-6 18-16s-12-6-6-14" stroke="currentColor" stroke-width="4" fill="none" stroke-dasharray="4 4" stroke-linecap="round"/>'),
-  finish: SVG('<path d="M4 40l14-24 8 11 7-11 11 24z" fill="currentColor"/><path d="M14 23l4-7 4 6M29 18l4-2 3 6" fill="#fff"/>')
-};
-const ic = k => ICONS[k] || ICONS.road; // solo iconos conocidos (los datos guardados no se insertan como HTML)
 
 // ===== Estado =====
 // R = { v:3, seed, rally:{ nombre, [hoja: solo rallies antiguos del Excel], etapas:[{ n, corto, largo, secciones:[{ nombre, tramos:[{ id, nombre, ps }] }] }] },
@@ -472,7 +462,6 @@ function render() {
     $('#startRes').dataset.nieve = run.inicio ? '1' : '0';
     const nivel = run.finished ? '' : (last && last.level) || (run.waiting && run.inicio) || '';
     $('#current').dataset.nivel = nivel;
-    setHTML($('#current .cicon'), ic(run.finished ? 'finish' : (last || (run.waiting && run.inicio)) ? 'snow' : 'road'));
     setHTML($('#current .ctext'), cardHTML);
     setText($('#current .ctime'), !run.finished && !run.waiting && last ? ago(now - eventAt(run, last)) : '');
     const log = (run.events || []).slice().reverse().slice(0, 3).map(e =>
@@ -499,7 +488,7 @@ function render() {
   $('#publishBtn').classList.toggle('hidden', R.publicado);
   // historial de todas las etapas (lo más reciente arriba)
   const all = R.done.filter(d => !(run && run.n === d.n)).flatMap(d => d.events).concat(run ? run.events : []); // la etapa en pantalla no se cuenta dos veces
-  const hh = all.slice().reverse().map(e => `<li><time>E${e.etapa} ${fmt(e.at)}</time><span class="hi">${ic('snow')}</span><span class="hl">${tramosHTML(e)}</span></li>`).join('');
+  const hh = all.slice().reverse().map(e => `<li><time>E${e.etapa} ${fmt(e.at)}</time><span class="hl">${tramosHTML(e)}</span></li>`).join('');
   setHTML($('#history'), hh || '<li class="empty">Sin nevadas todavía</li>');
   $('#notifBtn').classList.toggle('hidden', !('Notification' in window) || Notification.permission !== 'default' || (isIOS() && !isStandalone()));
 }
